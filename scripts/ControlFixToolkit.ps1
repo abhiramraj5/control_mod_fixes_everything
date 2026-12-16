@@ -261,12 +261,128 @@ function Get-GpuInventory {
     return $gpus
 }
 
+function Get-NvidiaDrsStatus {
+    param([bool]$HasNvidiaGpu)
+    $res = [PSCustomObject]@{
+        Available             = $false
+        GlobalDlssOverride    = $false
+        GlobalDlssPresetHex   = ''
+        ControlDlssOverride   = 'Inherit'
+        ControlMaxFrameRate   = 0
+    }
+    if (-not $HasNvidiaGpu -or [IntPtr]::Size -ne 8) { return $res }
+    try {
+        if (-not ('ControlFixNvDrs' -as [type])) {
+            $nvSrc = @'
+using System;
+using System.Runtime.InteropServices;
+
+public class ControlFixNvDrs {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr LoadLibraryW(string lpFileName);
+    [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
+    static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
+
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate IntPtr QueryInterfaceDel(uint id);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int InitDel();
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int CreateSessDel(out IntPtr hSession);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int LoadDel(IntPtr hSession);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int GetBaseDel(IntPtr hSession, out IntPtr hProfile);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Unicode)]
+    delegate int FindAppDel(IntPtr hSession, string appName, out IntPtr hProfile, IntPtr pApp);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int EnumSetDel(IntPtr hSession, IntPtr hProfile, uint startIdx, ref uint count, IntPtr pSettings);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+    delegate int DestroyDel(IntPtr hSession);
+
+    const int SETTING_SIZE = 4 + 4096 + 4 + 4 + 4 + 4 + 4 + 4100 + 4100; // NVDRS_SETTING
+    const int APP_SIZE = 4 + 4 + 4096 + 4096 + 4096; // NVDRS_APPLICATION_V1
+
+    static string ScanProfile(EnumSetDel enumSet, IntPtr sess, IntPtr prof) {
+        IntPtr mem = Marshal.AllocHGlobal(SETTING_SIZE * 128);
+        try {
+            uint ver = (1u << 16) | (uint)SETTING_SIZE;
+            for (int i = 0; i < 128; i++) {
+                Marshal.WriteInt32(mem, i * SETTING_SIZE, (int)ver);
+            }
+            uint cnt = 128;
+            if (enumSet(sess, prof, 0, ref cnt, mem) != 0) return "";
+            string dlssEn = "-1", dlssPre = "0", fps = "0";
+            for (int i = 0; i < (int)cnt; i++) {
+                int off = i * SETTING_SIZE;
+                uint sid = (uint)Marshal.ReadInt32(mem, off + 4100);
+                uint predef = (uint)Marshal.ReadInt32(mem, off + 4112);
+                uint val = (uint)Marshal.ReadInt32(mem, off + 8220);
+                if (sid == 0x10e41e01) dlssEn = (predef == 0 ? val.ToString() : "-1");
+                else if (sid == 0x10e41df3) dlssPre = val.ToString("X");
+                else if (sid == 0x10835002 && predef == 0) fps = val.ToString();
+            }
+            return dlssEn + "|" + dlssPre + "|" + fps;
+        } finally { Marshal.FreeHGlobal(mem); }
+    }
+
+    public static string Query() {
+        IntPtr mod = LoadLibraryW("nvapi64.dll");
+        if (mod == IntPtr.Zero) return "";
+        IntPtr pQi = GetProcAddress(mod, "nvapi_QueryInterface");
+        if (pQi == IntPtr.Zero) return "";
+        var qi = (QueryInterfaceDel)Marshal.GetDelegateForFunctionPointer(pQi, typeof(QueryInterfaceDel));
+        var init = (InitDel)Marshal.GetDelegateForFunctionPointer(qi(0x0150E828), typeof(InitDel));
+        var create = (CreateSessDel)Marshal.GetDelegateForFunctionPointer(qi(0x0694D52E), typeof(CreateSessDel));
+        var load = (LoadDel)Marshal.GetDelegateForFunctionPointer(qi(0x375DBD6B), typeof(LoadDel));
+        var getBase = (GetBaseDel)Marshal.GetDelegateForFunctionPointer(qi(0xDA8466A0), typeof(GetBaseDel));
+        var findApp = (FindAppDel)Marshal.GetDelegateForFunctionPointer(qi(0xEEE566B2), typeof(FindAppDel));
+        var enumSet = (EnumSetDel)Marshal.GetDelegateForFunctionPointer(qi(0xAE3039DA), typeof(EnumSetDel));
+        var destroy = (DestroyDel)Marshal.GetDelegateForFunctionPointer(qi(0xDAD9CFF8), typeof(DestroyDel));
+
+        if (init() != 0) return "";
+        IntPtr sess;
+        if (create(out sess) != 0) return "";
+        try {
+            if (load(sess) != 0) return "";
+            string baseInfo = "-1|0|0", appInfo = "-1|0|0";
+            IntPtr baseProf;
+            if (getBase(sess, out baseProf) == 0) baseInfo = ScanProfile(enumSet, sess, baseProf);
+            IntPtr appMem = Marshal.AllocHGlobal(APP_SIZE);
+            try {
+                Marshal.WriteInt32(appMem, 0, (1 << 16) | APP_SIZE);
+                IntPtr appProf;
+                if (findApp(sess, "control_dx12.exe", out appProf, appMem) == 0) {
+                    appInfo = ScanProfile(enumSet, sess, appProf);
+                }
+            } finally { Marshal.FreeHGlobal(appMem); }
+            return baseInfo + ";" + appInfo;
+        } finally { destroy(sess); }
+    }
+}
+'@
+            Add-Type -TypeDefinition $nvSrc -ErrorAction SilentlyContinue | Out-Null
+        }
+        $raw = [ControlFixNvDrs]::Query()
+        if ($raw -and $raw -match '^(-?\d+)\|([0-9A-F]+)\|(\d+);(-?\d+)\|([0-9A-F]+)\|(\d+)$') {
+            $res.Available = $true
+            $res.GlobalDlssOverride = ($Matches[1] -eq '1')
+            $res.GlobalDlssPresetHex = '0x' + $Matches[2]
+            $res.ControlDlssOverride = switch ($Matches[4]) { '0' { 'OFF' } '1' { 'ON' } default { 'Inherit' } }
+            $res.ControlMaxFrameRate = [int]$Matches[6]
+        }
+    } catch {}
+    return $res
+}
+
 function Get-HardwareProfile {
     $gpus = Get-GpuInventory
     $primaryGpu = ($gpus | Where-Object { $_.IsDiscrete } | Select-Object -First 1)
     if (-not $primaryGpu) { $primaryGpu = ($gpus | Select-Object -First 1) }
     $hasIntegrated = @($gpus | Where-Object { -not $_.IsDiscrete }).Count -gt 0
     $isHybridLaptop = ($hasIntegrated -and @($gpus | Where-Object { $_.IsDiscrete }).Count -gt 0)
+    $hasNvidia = (@($gpus | Where-Object { $_.IsNvidia }).Count -gt 0)
+    $nvDrs = Get-NvidiaDrsStatus -HasNvidiaGpu $hasNvidia
 
     $screen = Get-PrimaryScreenInfo
     $hdrOn = Get-WindowsHdrEnabled
@@ -310,6 +426,7 @@ function Get-HardwareProfile {
         MpoDisabled     = ($mpoVal -eq 5)
         CfgDx12State    = $cfgDx12
         CfgDx11State    = $cfgDx11
+        NvDrs           = $nvDrs
     }
 }
 
@@ -525,8 +642,9 @@ function Get-ScaledRenderResolution {
     param([int]$OutW, [int]$OutH, [double]$Scale)
     $rw = [int]([Math]::Round(($OutW * $Scale) / 8.0) * 8)
     $rh = [int]([Math]::Round(($OutH * $Scale) / 8.0) * 8)
-    if ($OutW -eq 1920 -and $OutH -eq 1080 -and [Math]::Abs($Scale - 0.6667) -lt 0.02) {
-        $rw = 1280; $rh = 720
+    if ($OutW -eq 1920 -and $OutH -eq 1080) {
+        if ([Math]::Abs($Scale - 0.75) -lt 0.02)   { $rw = 1440; $rh = 810 }
+        elseif ([Math]::Abs($Scale - 0.6667) -lt 0.02) { $rw = 1280; $rh = 720 }
     }
     return @($rw, $rh)
 }
@@ -538,8 +656,6 @@ function Get-PresetMeta {
     $allowHdr = if ($Hw.WindowsHdrOn) { 1 } else { 0 }
     $vram = if ($Hw.PrimaryGpu) { $Hw.PrimaryGpu.VramGB } else { 4.0 }
     $isRtx = if ($Hw.PrimaryGpu) { $Hw.PrimaryGpu.IsRtx } else { $false }
-    $gpuName = if ($Hw.PrimaryGpu) { $Hw.PrimaryGpu.Name } else { '' }
-    $isRtx4050Plus = ($isRtx -and ($gpuName -match 'RTX\s*(40|50)\d{2}'))
 
     # Full v1.30 schema defaults + base stability fixes (Borderless=1, Fullscreen=2, Window=0)
     $base = [ordered]@{
@@ -556,7 +672,7 @@ function Get-PresetMeta {
         m_bFilmGrain                       = $false     # Stops TAA/DLSS ghosting & film noise
         m_bVignette                        = $false     # Cleaner visibility in dark sectors
         m_bDepthOfField                    = $false     # Sharper distant clarity
-        m_eVolumeLightQuality              = 0
+        m_eVolumeLightQuality              = 1          # Medium avoids coarse fog blocks & edge aura
         m_eVolumetricSpotLightQuality      = 0
         m_eShadowResolutionQuality         = 0
         m_eShadowFilteringQuality          = 0
@@ -579,7 +695,7 @@ function Get-PresetMeta {
         m_eDLSSQuality                     = 0
         m_eSDFQuality                      = 0
         m_eBuffersQuality                  = 1
-        m_ePostProcessQuality              = 0
+        m_ePostProcessQuality              = 1          # High prevents low-res silhouette edge bleed
         m_eAllowHDR                        = $allowHdr  # Strictly match Windows HDR state
         m_eHDRPreset                       = if ($allowHdr -eq 1) { 2 } else { 0 }
         m_fHDRPaperWhiteNits               = 203.0
@@ -591,16 +707,17 @@ function Get-PresetMeta {
         m_bUncapFPS                        = $false
         m_fUltrawideMaxCameraNearReduction = 0.75
         m_bDLSSConservativeMipBias         = $false
-        m_bDLSSLegacyModel                 = $true      # CNN model saves 5-10% Tensor overhead on 6GB / RTX 20-30
+        m_bDLSSLegacyModel                 = (-not $isRtx) # v1.30+ Transformer Preset K reduces CNN aura
     }
 
     switch ($PresetName) {
         'SmoothPerf_DX12' {
             if ($isRtx) {
-                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.6667
+                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.75
                 $base.m_iRenderResolutionX = $res[0]
                 $base.m_iRenderResolutionY = $res[1]
-                $base.m_eDLSSQuality = 1            # DLSS Super Resolution (~44% fewer shaded pixels)
+                $base.m_eDLSSQuality = 1            # 75% DLSS SR: +26% edge samples over 720p, ~44% fewer pixels than native
+                $base.m_bDLSSLegacyModel = $false
             } else {
                 $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.85
                 $base.m_iRenderResolutionX = $res[0]
@@ -612,7 +729,7 @@ function Get-PresetMeta {
             $base.m_eLodDetail = 1
             $base.m_eShadowResolutionQuality = 0
             $base.m_eShadowFilteringQuality = 0
-            $base.m_eVolumeLightQuality = 0
+            $base.m_eVolumeLightQuality = 1         # Medium prevents coarse volumetric silhouette aura
             $base.m_eVolumetricSpotLightQuality = 0
             $base.m_eSSAOQuality = 1
             $base.m_eSSRQuality = 0
@@ -620,9 +737,9 @@ function Get-PresetMeta {
             $base.m_eEffectQuality = 1
             $base.m_eFoliageQuality = 0
             $base.m_eBuffersQuality = 1
-            $base.m_ePostProcessQuality = 0
+            $base.m_ePostProcessQuality = 1         # High stops coarse edge ringing
             $api = '-dx12'
-            $desc = 'Smooth Playback & Max FPS (DX12 + DLSS Quality, Non-Blurry Medium/High Textures, Cool Temps, Overlay Safe)'
+            $desc = 'Smooth Playback & Max FPS (DX12 + 75% DLSS Transformer, Anti-Aura Medium Volumetrics, Cool Temps, Overlay Safe)'
         }
         'SmoothPerf_DX11' {
             $scale = if ($vram -lt 3.5) { 0.75 } elseif ($vram -lt 4.5) { 0.85 } else { 1.0 }
@@ -635,7 +752,7 @@ function Get-PresetMeta {
             $base.m_eLodDetail = 1
             $base.m_eShadowResolutionQuality = 0
             $base.m_eShadowFilteringQuality = 0
-            $base.m_eVolumeLightQuality = 0
+            $base.m_eVolumeLightQuality = 1
             $base.m_eVolumetricSpotLightQuality = 0
             $base.m_eSSAOQuality = 1
             $base.m_eSSRQuality = 0                 # Stops DX11 reflection grain & mid-game blackout glitch
@@ -643,9 +760,9 @@ function Get-PresetMeta {
             $base.m_eEffectQuality = 1
             $base.m_eFoliageQuality = 0
             $base.m_eBuffersQuality = 1
-            $base.m_ePostProcessQuality = 0
+            $base.m_ePostProcessQuality = 1
             $api = '-dx11'
-            $desc = 'Maximum Frame-Pacing Smoothness (DX11, Zero DX12 Texture Bug, Low Shader Overhead)'
+            $desc = 'Maximum Frame-Pacing Smoothness (DX11, Zero DX12 Texture/DLSS Ringing Bug, Low Shader Overhead)'
         }
         'MinSpec4GB_DX11' {
             $scale = if ($vram -lt 3.5) { 0.75 } else { 0.85 }
@@ -672,10 +789,11 @@ function Get-PresetMeta {
         }
         'Balanced6GB_DX12' {
             if ($isRtx) {
-                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.6667
+                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.75
                 $base.m_iRenderResolutionX = $res[0]
                 $base.m_iRenderResolutionY = $res[1]
                 $base.m_eDLSSQuality = 1
+                $base.m_bDLSSLegacyModel = $false
             } else {
                 $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.85
                 $base.m_iRenderResolutionX = $res[0]
@@ -720,11 +838,11 @@ function Get-PresetMeta {
         }
         'High8GB_DX12' {
             if ($isRtx) {
-                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.6667
+                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.75
                 $base.m_iRenderResolutionX = $res[0]
                 $base.m_iRenderResolutionY = $res[1]
                 $base.m_eDLSSQuality = 1
-                if ($isRtx4050Plus) { $base.m_bDLSSLegacyModel = $false }
+                $base.m_bDLSSLegacyModel = $false
             } else {
                 $base.m_eDLSSQuality = 0
             }
@@ -747,11 +865,11 @@ function Get-PresetMeta {
         }
         'HighRT8GB_DX12' {
             if ($isRtx) {
-                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.6667
+                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.75
                 $base.m_iRenderResolutionX = $res[0]
                 $base.m_iRenderResolutionY = $res[1]
                 $base.m_eDLSSQuality = 1
-                if ($isRtx4050Plus) { $base.m_bDLSSLegacyModel = $false }
+                $base.m_bDLSSLegacyModel = $false
             } else {
                 $base.m_eDLSSQuality = 0
             }
@@ -1010,6 +1128,14 @@ function Write-DiagnosticReport {
     if ($SteamOpt.Found -and $SteamOpt.LaunchOptions -notmatch ("(?i)(?:^|\s)" + [regex]::Escape($PresetMeta.RecommendedApi) + "(?:\s|$)")) {
         $warnings += "[!] Steam Launch Options currently: '$($SteamOpt.LaunchOptions)' -> Recommended for your preset: '$($PresetMeta.RecommendedApi)'."
     }
+    if ($Hw.NvDrs -and $Hw.NvDrs.Available) {
+        if ($Hw.NvDrs.GlobalDlssOverride -and $Hw.NvDrs.ControlDlssOverride -ne 'OFF') {
+            $warnings += "[!] NVIDIA App Global DLSS-SR Override is ON (Preset $($Hw.NvDrs.GlobalDlssPresetHex)): can cause bright/dark silhouette ringing halos around Jesse & rocks. Open NVIDIA App -> Graphics -> Control -> set 'DLSS Override - Model Presets' to 'Use the 3D application setting' (or Preset K)."
+        }
+        if ($Hw.NvDrs.ControlMaxFrameRate -eq 0 -and $PresetMeta.RecommendedApi -eq '-dx12') {
+            $warnings += "[i] NVIDIA Control profile Max Frame Rate is uncapped: Cap at 60 FPS (for cool laptop temps / Alt+Z recording) or <= $($Hw.ScreenHz) FPS in NVIDIA App / Control Panel."
+        }
+    }
 
     $backupShown = if ($BackupFile) { $BackupFile } else { 'Fresh install (no prior renderer.ini existed)' }
 
@@ -1237,6 +1363,13 @@ Write-Host "IMPORTANT STEAM SETTING:" -ForegroundColor Yellow
 Write-Host "  In Steam -> Right-click Control -> Properties -> General -> Launch Options," -ForegroundColor Yellow
 Write-Host "  set Launch Options to:   $($meta.RecommendedApi)" -ForegroundColor White
 Write-Host "  (Current Steam Launch Options: '$($steamOpt.LaunchOptions)')" -ForegroundColor Gray
+if ($hw.NvDrs -and $hw.NvDrs.Available -and $hw.NvDrs.GlobalDlssOverride -and $hw.NvDrs.ControlDlssOverride -ne 'OFF') {
+    Write-Host ""
+    Write-Host "IMPORTANT NVIDIA APP NOTICE (ANTI-AURA / ANTI-HALO):" -ForegroundColor Yellow
+    Write-Host "  Your NVIDIA Global Base Profile forces DLSS Override ($($hw.NvDrs.GlobalDlssPresetHex))." -ForegroundColor Yellow
+    Write-Host "  In NVIDIA App -> Graphics -> Control -> DLSS Override - Model Presets," -ForegroundColor White
+    Write-Host "  set it to 'Use the 3D application setting' (or Preset K) to stop white/black edge halos!" -ForegroundColor White
+}
 if ($Mode -eq 'Menu') {
     $runWin = Read-Host "`nAlso apply Windows DX12 Stutter Fix (CFG Off) & MPO Black-Screen Fix now? (Requires Admin UAC) [Y/N]"
     if ($runWin -match '^[Yy]') {

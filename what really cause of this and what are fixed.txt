@@ -118,17 +118,39 @@ PART 2: WHAT REALLY INTERNALLY CAUSES THE STUTTERING, CRASHES, & VISUAL BUGS
    - Fix: Sets m_eVSync=0 in renderer.ini and recommends a clean GPU driver
      frame cap (e.g. 60 FPS for cool laptops/recording or <= monitor Hz).
 
-7. TAA / Film Grain / Motion Blur / DLSS Model Trade-offs -> Ghosting & Trailing
+7. Silhouette Aura, Black/White Edge Halos & Volumetric Ghosting -> Full Breakdown
    - Default config enables m_bFilmGrain=true and m_bDepthOfField=true, adding
      shimmer and ghosting trails behind Jesse and particle effects under TAA.
-   - Control v1.30+ ships nvngx_dlss.dll (v310.2.1.0), supporting both:
-       m_bDLSSLegacyModel = true  (CNN model: lower Tensor Core overhead, cleaner
-                                   volumetrics/reflections on RTX 20/30 & 6 GB)
-       m_bDLSSLegacyModel = false (DLSS 4 Transformer model: crisper geometry
-                                   on RTX 40/50 8 GB+ GPUs with FP8 Tensor)
-   - Enabling DLSS Super Resolution (m_eDLSSQuality=1) on RTX cards at ~66.7%
-     scale (e.g. 1280x720 -> 1920x1080) cuts pixel shading load by ~44%,
-     yielding cleaner anti-aliasing than DX11 TAA plus cooler temperatures.
+   - Coarse Volumetric Voxel & Post-Process Edge Bleed:
+     * Binary enum inspection of renderer_rmdwin10_f.dll confirms:
+       - m_eVolumeLightQuality : 0 = Low, 1 = Medium, 2 = High
+       - m_ePostProcessQuality : 0 = Medium, 1 = High
+     * Setting m_eVolumeLightQuality=0 (Low) shrinks Control's 3D volumetric
+       fog grid so coarsely that blocky fog shadows and glowing/dark contour
+       halos appear around characters and boulders whenever spotlight shafts
+       sit behind them. Pairing it with m_ePostProcessQuality=0 compounds
+       silhouette edge bleed.
+     * Upgrading to m_eVolumeLightQuality=1 (Medium, the optimal balance) and
+       m_ePostProcessQuality=1 (High) fixes volumetric edge halos cleanly.
+   - DLSS Render Scale, Legacy CNN vs Transformer Model, & NVIDIA App Override:
+     * Control v1.30+ ships nvngx_dlss.dll (v310.2.1.0), supporting both:
+         m_bDLSSLegacyModel = true  (CNN model: smears disoccluded hair/limbs
+                                     at 720p during fast camera pans)
+         m_bDLSSLegacyModel = false (v1.30+ Transformer Preset K: sharp and
+                                     clean temporal stability without harsh
+                                     black/white edge ringing)
+     * If NVIDIA App's Global "DLSS Override - Model Presets" is set to
+       "Latest" (0x10e41e01=1, 0x10e41df3=0xffffff -> driver dlss_override
+       310.9.x Preset M/L), its aggressive high-frequency reconstruction can
+       trigger oversharpening ringing: bright white auras outside dark
+       silhouettes against lit floors and 2-4 px black borders around bright
+       rocks against darker volumetric mist.
+     * Fix: Set m_iRenderResolution to 75% scale (1440x810 at 1080p — +26%
+       more samples than 720p while still cutting ~44% of shaded pixels vs
+       native), set m_bDLSSLegacyModel=false (Control's native Preset K),
+       and disable NVIDIA App's DLSS-SR Override for Control_DX12.exe ("Use
+       the 3D application setting"). ControlFixToolkit.ps1 now queries NvAPI
+       DRS read-only to warn immediately if Global DLSS Override is active.
 
 8. DX11 Screen Space Reflections (SSR) Glitch & Native Raster Trade-offs
    - On DX11 (Control_DX11.exe), m_eSSRQuality >= 1 can produce noisy mirror
@@ -154,15 +176,18 @@ PART 3: WHAT control_mod_fixes_everything ACTUALLY FIXES (FOREGROUND & BACKGROUN
     * Queries EnumDisplaySettingsW + Win32_VideoController so Windows 125%/150%
       DPI scaling never corrupts the detected native screen resolution.
     * Checks Windows HDR MonitorDataStore state, hybrid MUX presence, Intel
-      hybrid P/E core mask, Steam LaunchOptions, and CFG/MPO status.
+      hybrid P/E core mask, Steam LaunchOptions, CFG/MPO state, and read-only
+      NvAPI DRS DLSS Override / Max Frame Rate status.
 - Safe Schema-Complete renderer.ini Patching (Normalizes Control JSON Format):
     * Creates permanent original backups in backups\ and <GameFolder>\_control_fixes_backups\.
     * Seeds all 49 Control v1.30+ keys cleanly in single-tab UTF-8 JSON.
     * Applies hardware-matched presets: SmoothPerf_DX12, SmoothPerf_DX11,
       MinSpec4GB_DX11, Balanced6GB_DX12, VanillaSafe6GB_DX11, High8GB_DX12,
       and HighRT8GB_DX12.
-    * Disables VSync, Film Grain, Vignette, Depth of Field, Motion Blur, and MSAA;
-      enables m_bSkipIntroVideos=true; matches m_eAllowHDR strictly to Windows HDR.
+    * Eliminates volumetric & silhouette edge halos via Medium Volumetrics (1),
+      High Post-Processing (1), 75% DLSS Transformer Preset K, and zero Film
+      Grain / Vignette / DoF / Motion Blur / MSAA; enables m_bSkipIntroVideos
+      and matches m_eAllowHDR strictly to Windows HDR.
 - Windows Stability Tweaks (Script #3, Admin UAC Only When Requested):
     * Disables Control Flow Guard (CFG) per-executable ONLY for Control_DX12.exe
       and Control_DX11.exe.
