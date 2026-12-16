@@ -134,22 +134,26 @@ PART 2: WHAT REALLY INTERNALLY CAUSES THE STUTTERING, CRASHES, & VISUAL BUGS
        m_ePostProcessQuality=1 (High) fixes volumetric edge halos cleanly.
    - DLSS Render Scale, Legacy CNN vs Transformer Model, & NVIDIA App Override:
      * Control v1.30+ ships nvngx_dlss.dll (v310.2.1.0), supporting both:
-         m_bDLSSLegacyModel = true  (CNN model: smears disoccluded hair/limbs
-                                     at 720p during fast camera pans)
+         m_bDLSSLegacyModel = true  (CNN model: avoids alpha-dither hair
+                                     fizzle & SSAO checkerboard ringing at
+                                     1080p when paired with 83.3% 1600x900
+                                     and NVIDIA Override OFF)
          m_bDLSSLegacyModel = false (v1.30+ Transformer Preset K: sharp and
-                                     clean temporal stability without harsh
-                                     black/white edge ringing)
+                                     clean at 1440p/4K >=8 GB VRAM; at 1080p
+                                     sub-native 720p/810p, Transformer can
+                                     fizzle dithered hair jesse_hair_a.tex)
      * If NVIDIA App's Global "DLSS Override - Model Presets" is set to
        "Latest" (0x10e41e01=1, 0x10e41df3=0xffffff -> driver dlss_override
        310.9.x Preset M/L), its aggressive high-frequency reconstruction can
        trigger oversharpening ringing: bright white auras outside dark
        silhouettes against lit floors and 2-4 px black borders around bright
        rocks against darker volumetric mist.
-     * Fix: Set m_iRenderResolution to 75% scale (1440x810 at 1080p — +26%
-       more samples than 720p while still cutting ~44% of shaded pixels vs
-       native), set m_bDLSSLegacyModel=false (Control's native Preset K),
+     * Fix: Set m_iRenderResolution to 83.3% scale (1600x900 on 1080p, or use
+       NativeDLAA_DX12 for 100% native 1920x1080), set m_eLodDetail=2 (Ultra)
+       and m_eShadowResolutionQuality/Filtering=1 (High) to remove jagged
+       boulder edges, use resolution-aware CNN (1080p) / Transformer (1440p/4K),
        and disable NVIDIA App's DLSS-SR Override for Control_DX12.exe ("Use
-       the 3D application setting"). ControlFixToolkit.ps1 now queries NvAPI
+       the 3D application setting"). ControlFixToolkit.ps1 queries NvAPI
        DRS read-only to warn immediately if Global DLSS Override is active.
 
 8. DX11 Screen Space Reflections (SSR) Glitch & Native Raster Trade-offs
@@ -166,6 +170,24 @@ PART 2: WHAT REALLY INTERNALLY CAUSES THE STUTTERING, CRASHES, & VISUAL BUGS
    - Control v1.30 (Build 0.0.518.2177) recompiled binaries and shaders,
      rendering older xinput1_4.dll plugin loaders incompatible.
 
+10. Controller Polling Stutters, Audio Crackle, HAGS & Intel Arc ReBAR
+    - Steam Input / DualSense high-frequency USB/Bluetooth polling can stall
+      Northlight's frame loop; disabling Steam Input restores smooth input.
+    - Windows Sound sample rates above 48 kHz (e.g. 24-bit 192000 Hz) cause
+      audio crackling under heavy CPU loads; use 24-bit 48000 Hz.
+    - Windows HAGS (HwSchMode=2) can cause Adrenalin timeouts on AMD GPUs.
+    - Intel Arc GPUs require Resizable BAR (ReBAR) enabled in BIOS for
+      Northlight DX12 throughput.
+
+11. Why Cutscene & NPC Jaws Look Stiff / Frozen (Verified in Packfiles)
+    - Inside data_packfiles\ep100-000-generic.bin / .rmdp, Remedy pre-baked
+      its audio-driven neural facial animation outputs into compiled
+      *_regression.binanimclip keyframes (driven by
+      human_andro_dialogue_*.binanimgraph & coregame::WrinkleComponent).
+    - Because these are compiled skeletal clips inside .rmdp archives (not
+      graphics shaders or renderer.ini variables), config packs cannot alter
+      jaw movement; fixing it requires a dedicated v1.30 skeletal/clip mod.
+
 --------------------------------------------------------------------------------
 PART 3: WHAT control_mod_fixes_everything ACTUALLY FIXES (FOREGROUND & BACKGROUND)
 --------------------------------------------------------------------------------
@@ -175,19 +197,20 @@ PART 3: WHAT control_mod_fixes_everything ACTUALLY FIXES (FOREGROUND & BACKGROUN
       AMD RX/R9/R7/HD, Intel Arc A/B) from integrated iGPUs.
     * Queries EnumDisplaySettingsW + Win32_VideoController so Windows 125%/150%
       DPI scaling never corrupts the detected native screen resolution.
-    * Checks Windows HDR MonitorDataStore state, hybrid MUX presence, Intel
-      hybrid P/E core mask, Steam LaunchOptions, CFG/MPO state, and read-only
-      NvAPI DRS DLSS Override / Max Frame Rate status.
+    * Checks Windows HDR MonitorDataStore state, Display Aspect/Ultrawide,
+      Windows HAGS (HwSchMode), hybrid MUX presence, Intel hybrid P/E core
+      mask, Steam LaunchOptions, CFG/MPO state, and read-only NvAPI DRS
+      DLSS Override / Max Frame Rate status.
 - Safe Schema-Complete renderer.ini Patching (Normalizes Control JSON Format):
     * Creates permanent original backups in backups\ and <GameFolder>\_control_fixes_backups\.
     * Seeds all 49 Control v1.30+ keys cleanly in single-tab UTF-8 JSON.
     * Applies hardware-matched presets: SmoothPerf_DX12, SmoothPerf_DX11,
       MinSpec4GB_DX11, Balanced6GB_DX12, VanillaSafe6GB_DX11, High8GB_DX12,
-      and HighRT8GB_DX12.
+      HighRT8GB_DX12, and NativeDLAA_DX12.
     * Eliminates volumetric & silhouette edge halos via Medium Volumetrics (1),
-      High Post-Processing (1), 75% DLSS Transformer Preset K, and zero Film
-      Grain / Vignette / DoF / Motion Blur / MSAA; enables m_bSkipIntroVideos
-      and matches m_eAllowHDR strictly to Windows HDR.
+      High Post-Processing (1), Ultra LOD (2), High Shadows (1), 83.3% DLSS
+      (1600x900 on 1080p) with resolution-aware CNN/Transformer selection,
+      and zero Film Grain / Vignette / DoF / Motion Blur / MSAA.
 - Windows Stability Tweaks (Script #3, Admin UAC Only When Requested):
     * Disables Control Flow Guard (CFG) per-executable ONLY for Control_DX12.exe
       and Control_DX11.exe.

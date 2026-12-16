@@ -13,7 +13,7 @@
 param(
     [ValidateSet('Menu', 'Auto', 'Restore', 'Preset', 'Launchers')]
     [string]$Mode = 'Menu',
-    [ValidateSet('Auto', 'SmoothPerf_DX12', 'SmoothPerf_DX11', 'MinSpec4GB_DX11', 'Balanced6GB_DX12', 'VanillaSafe6GB_DX11', 'High8GB_DX12', 'HighRT8GB_DX12')]
+    [ValidateSet('Auto', 'SmoothPerf_DX12', 'SmoothPerf_DX11', 'MinSpec4GB_DX11', 'Balanced6GB_DX12', 'VanillaSafe6GB_DX11', 'High8GB_DX12', 'HighRT8GB_DX12', 'NativeDLAA_DX12')]
     [string]$Preset = 'Auto',
     [string]$GamePath = '',
     [switch]$CreateDesktopShortcuts,
@@ -401,6 +401,14 @@ function Get-HardwareProfile {
         $mpoVal = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\Dwm" -Name OverlayTestMode -ErrorAction SilentlyContinue).OverlayTestMode
     } catch {}
 
+    $hagsEnabled = $false
+    try {
+        $hagsVal = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" -Name HwSchMode -ErrorAction SilentlyContinue).HwSchMode
+        $hagsEnabled = ($hagsVal -eq 2)
+    } catch {}
+
+    $aspect = if ($screen.Height -gt 0) { [Math]::Round($screen.Width / [double]$screen.Height, 2) } else { 1.78 }
+
     $cfgDx12 = 'Default (System ON)'; $cfgDx11 = 'Default (System ON)'
     try {
         $v12 = (Get-ProcessMitigation -Name "Control_DX12.exe" -ErrorAction SilentlyContinue).CFG.Enable
@@ -422,7 +430,10 @@ function Get-HardwareProfile {
         ScreenWidth     = $screen.Width
         ScreenHeight    = $screen.Height
         ScreenHz        = $screen.Hz
+        AspectRatio     = $aspect
+        IsUltrawide     = ($aspect -ge 2.2)
         WindowsHdrOn    = $hdrOn
+        HagsEnabled     = $hagsEnabled
         MpoDisabled     = ($mpoVal -eq 5)
         CfgDx12State    = $cfgDx12
         CfgDx11State    = $cfgDx11
@@ -640,10 +651,12 @@ function Get-RecommendedPresetName {
 
 function Get-ScaledRenderResolution {
     param([int]$OutW, [int]$OutH, [double]$Scale)
+    if ($Scale -ge 0.99) { return @($OutW, $OutH) }
     $rw = [int]([Math]::Round(($OutW * $Scale) / 8.0) * 8)
     $rh = [int]([Math]::Round(($OutH * $Scale) / 8.0) * 8)
     if ($OutW -eq 1920 -and $OutH -eq 1080) {
-        if ([Math]::Abs($Scale - 0.75) -lt 0.02)   { $rw = 1440; $rh = 810 }
+        if ([Math]::Abs($Scale - 0.8333) -lt 0.02)     { $rw = 1600; $rh = 900 }
+        elseif ([Math]::Abs($Scale - 0.75) -lt 0.02)   { $rw = 1440; $rh = 810 }
         elseif ([Math]::Abs($Scale - 0.6667) -lt 0.02) { $rw = 1280; $rh = 720 }
     }
     return @($rw, $rh)
@@ -656,6 +669,8 @@ function Get-PresetMeta {
     $allowHdr = if ($Hw.WindowsHdrOn) { 1 } else { 0 }
     $vram = if ($Hw.PrimaryGpu) { $Hw.PrimaryGpu.VramGB } else { 4.0 }
     $isRtx = if ($Hw.PrimaryGpu) { $Hw.PrimaryGpu.IsRtx } else { $false }
+    # On 1080p displays, CNN (true) prevents alpha-dither hair fizzle; at 1440p/4K with >=7.5GB VRAM, Transformer (false) excels
+    $useLegacyDlss = (-not ($isRtx -and $outH -ge 1440 -and $vram -ge 7.5))
 
     # Full v1.30 schema defaults + base stability fixes (Borderless=1, Fullscreen=2, Window=0)
     $base = [ordered]@{
@@ -674,11 +689,11 @@ function Get-PresetMeta {
         m_bDepthOfField                    = $false     # Sharper distant clarity
         m_eVolumeLightQuality              = 1          # Medium avoids coarse fog blocks & edge aura
         m_eVolumetricSpotLightQuality      = 0
-        m_eShadowResolutionQuality         = 0
-        m_eShadowFilteringQuality          = 0
+        m_eShadowResolutionQuality         = 1          # High removes jagged shadow creases
+        m_eShadowFilteringQuality          = 1          # High smooths contact shadows
         m_eTextureResolution               = 1
         m_eTextureFilteringQuality         = 2
-        m_eLodDetail                       = 1
+        m_eLodDetail                       = 2          # Ultra removes stepped low-poly rock silhouettes
         m_eSSAOQuality                     = 1
         m_eSSRQuality                      = 0
         m_eEffectQuality                   = 1
@@ -707,17 +722,17 @@ function Get-PresetMeta {
         m_bUncapFPS                        = $false
         m_fUltrawideMaxCameraNearReduction = 0.75
         m_bDLSSConservativeMipBias         = $false
-        m_bDLSSLegacyModel                 = (-not $isRtx) # v1.30+ Transformer Preset K reduces CNN aura
+        m_bDLSSLegacyModel                 = $useLegacyDlss
     }
 
     switch ($PresetName) {
         'SmoothPerf_DX12' {
             if ($isRtx) {
-                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.75
+                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.8333
                 $base.m_iRenderResolutionX = $res[0]
                 $base.m_iRenderResolutionY = $res[1]
-                $base.m_eDLSSQuality = 1            # 75% DLSS SR: +26% edge samples over 720p, ~44% fewer pixels than native
-                $base.m_bDLSSLegacyModel = $false
+                $base.m_eDLSSQuality = 1            # 83.3% DLSS SR (1600x900 on 1080p): crisp hair & edges, ~31% lighter than native
+                $base.m_bDLSSLegacyModel = $useLegacyDlss
             } else {
                 $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.85
                 $base.m_iRenderResolutionX = $res[0]
@@ -726,10 +741,10 @@ function Get-PresetMeta {
             }
             $base.m_eTextureResolution = if ($vram -ge 7.5) { 2 } else { 1 }  # Prevents 6GB DX12 pool collapse
             $base.m_eTextureFilteringQuality = 2
-            $base.m_eLodDetail = 1
-            $base.m_eShadowResolutionQuality = 0
-            $base.m_eShadowFilteringQuality = 0
-            $base.m_eVolumeLightQuality = 1         # Medium prevents coarse volumetric silhouette aura
+            $base.m_eLodDetail = 2
+            $base.m_eShadowResolutionQuality = 1
+            $base.m_eShadowFilteringQuality = 1
+            $base.m_eVolumeLightQuality = 1
             $base.m_eVolumetricSpotLightQuality = 0
             $base.m_eSSAOQuality = 1
             $base.m_eSSRQuality = 0
@@ -737,9 +752,9 @@ function Get-PresetMeta {
             $base.m_eEffectQuality = 1
             $base.m_eFoliageQuality = 0
             $base.m_eBuffersQuality = 1
-            $base.m_ePostProcessQuality = 1         # High stops coarse edge ringing
+            $base.m_ePostProcessQuality = 1
             $api = '-dx12'
-            $desc = 'Smooth Playback & Max FPS (DX12 + 75% DLSS Transformer, Anti-Aura Medium Volumetrics, Cool Temps, Overlay Safe)'
+            $desc = 'Smooth Playback & Max Clarity (DX12 + 83% DLSS Anti-Fizzle, Ultra LOD, High Shadows, Medium Volumetrics, Cool Temps)'
         }
         'SmoothPerf_DX11' {
             $scale = if ($vram -lt 3.5) { 0.75 } elseif ($vram -lt 4.5) { 0.85 } else { 1.0 }
@@ -749,9 +764,9 @@ function Get-PresetMeta {
             $base.m_eDLSSQuality = 0
             $base.m_eTextureResolution = if ($vram -ge 5.5) { 2 } else { 1 }  # High safe on DX11 >=6GB
             $base.m_eTextureFilteringQuality = 2
-            $base.m_eLodDetail = 1
-            $base.m_eShadowResolutionQuality = 0
-            $base.m_eShadowFilteringQuality = 0
+            $base.m_eLodDetail = 2
+            $base.m_eShadowResolutionQuality = 1
+            $base.m_eShadowFilteringQuality = 1
             $base.m_eVolumeLightQuality = 1
             $base.m_eVolumetricSpotLightQuality = 0
             $base.m_eSSAOQuality = 1
@@ -762,7 +777,7 @@ function Get-PresetMeta {
             $base.m_eBuffersQuality = 1
             $base.m_ePostProcessQuality = 1
             $api = '-dx11'
-            $desc = 'Maximum Frame-Pacing Smoothness (DX11, Zero DX12 Texture/DLSS Ringing Bug, Low Shader Overhead)'
+            $desc = 'Maximum Frame-Pacing Smoothness (DX11 Native, Zero DX12 Texture/DLSS Ringing Bug, High Textures)'
         }
         'MinSpec4GB_DX11' {
             $scale = if ($vram -lt 3.5) { 0.75 } else { 0.85 }
@@ -789,11 +804,11 @@ function Get-PresetMeta {
         }
         'Balanced6GB_DX12' {
             if ($isRtx) {
-                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.75
+                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.8333
                 $base.m_iRenderResolutionX = $res[0]
                 $base.m_iRenderResolutionY = $res[1]
                 $base.m_eDLSSQuality = 1
-                $base.m_bDLSSLegacyModel = $false
+                $base.m_bDLSSLegacyModel = $useLegacyDlss
             } else {
                 $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.85
                 $base.m_iRenderResolutionX = $res[0]
@@ -802,7 +817,7 @@ function Get-PresetMeta {
             }
             $base.m_eTextureResolution = 1          # CRITICAL: Medium prevents 6GB DX12 pool collapse
             $base.m_eTextureFilteringQuality = 2
-            $base.m_eLodDetail = 1
+            $base.m_eLodDetail = 2
             $base.m_eShadowResolutionQuality = 1
             $base.m_eShadowFilteringQuality = 1
             $base.m_eVolumeLightQuality = 1
@@ -815,13 +830,13 @@ function Get-PresetMeta {
             $base.m_eBuffersQuality = 1
             $base.m_ePostProcessQuality = 1
             $api = '-dx12'
-            $desc = '6GB VRAM Balanced (DX12 + DLSS Quality, Medium Textures, RT Off, Overlay Safe)'
+            $desc = '6GB VRAM Balanced (DX12 + 83% DLSS, Medium Textures, High Shadows/LOD, RT Off, Overlay Safe)'
         }
         'VanillaSafe6GB_DX11' {
             $base.m_eDLSSQuality = 0
             $base.m_eTextureResolution = 2          # High textures safe on DX11 >=6GB (no DX12 pool bug)
             $base.m_eTextureFilteringQuality = 2
-            $base.m_eLodDetail = 1
+            $base.m_eLodDetail = 2
             $base.m_eShadowResolutionQuality = 1
             $base.m_eShadowFilteringQuality = 1
             $base.m_eVolumeLightQuality = 1
@@ -838,11 +853,11 @@ function Get-PresetMeta {
         }
         'High8GB_DX12' {
             if ($isRtx) {
-                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.75
+                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.8333
                 $base.m_iRenderResolutionX = $res[0]
                 $base.m_iRenderResolutionY = $res[1]
                 $base.m_eDLSSQuality = 1
-                $base.m_bDLSSLegacyModel = $false
+                $base.m_bDLSSLegacyModel = $useLegacyDlss
             } else {
                 $base.m_eDLSSQuality = 0
             }
@@ -869,7 +884,7 @@ function Get-PresetMeta {
                 $base.m_iRenderResolutionX = $res[0]
                 $base.m_iRenderResolutionY = $res[1]
                 $base.m_eDLSSQuality = 1
-                $base.m_bDLSSLegacyModel = $false
+                $base.m_bDLSSLegacyModel = $useLegacyDlss
             } else {
                 $base.m_eDLSSQuality = 0
             }
@@ -890,6 +905,28 @@ function Get-PresetMeta {
             $base.m_eRTReflectionQuality = 1        # Opaque RT reflections only (best RT ROI)
             $api = '-dx12'
             $desc = '8GB+ RTX Opaque Reflections (DX12 + DLSS Quality, High Textures)'
+        }
+        'NativeDLAA_DX12' {
+            $base.m_iRenderResolutionX = $outW
+            $base.m_iRenderResolutionY = $outH
+            $base.m_eDLSSQuality = if ($isRtx) { 1 } else { 0 }  # 100% Native DLAA on RTX / Native TAA otherwise
+            $base.m_bDLSSLegacyModel = (-not ($isRtx -and $vram -ge 7.5))
+            $base.m_eTextureResolution = if ($vram -ge 7.5) { 2 } else { 1 }
+            $base.m_eTextureFilteringQuality = 2
+            $base.m_eLodDetail = 2
+            $base.m_eShadowResolutionQuality = 1
+            $base.m_eShadowFilteringQuality = 1
+            $base.m_eVolumeLightQuality = 1
+            $base.m_eVolumetricSpotLightQuality = 0
+            $base.m_eSSAOQuality = 1
+            $base.m_eSSRQuality = 0
+            $base.m_eGIQuality = 0
+            $base.m_eEffectQuality = 1
+            $base.m_eFoliageQuality = 0
+            $base.m_eBuffersQuality = 1
+            $base.m_ePostProcessQuality = 1
+            $api = '-dx12'
+            $desc = '100% Native DLAA Clarity (DX12 Zero-Upscaling Anti-Ghosting, High Shadows/LOD, Medium Volumetrics)'
         }
     }
 
@@ -1114,7 +1151,16 @@ function Write-DiagnosticReport {
         $warnings += "[i] RTX 40/50 Series GPU detected ($gpuName): Cap FPS <= your monitor refresh rate (60-144 FPS) in NVIDIA Control Panel to prevent Northlight high-FPS physics freezes/stutters; switch to DX11 if a driver update causes DX12 RT CTDs."
     }
     if ($Hw.PrimaryGpu -and $Hw.PrimaryGpu.IsAmd) {
-        $warnings += "[i] AMD Radeon GPU detected ($gpuName): DLSS is disabled (m_eDLSSQuality=0). If you see Adrenalin driver timeouts or black screens on DX12, turn off Windows HAGS and switch Launch Options to -dx11."
+        $warnings += "[i] AMD Radeon GPU detected ($gpuName): DLSS is disabled (m_eDLSSQuality=0)."
+        if ($Hw.HagsEnabled) {
+            $warnings += "[!] Windows HAGS (Hardware-Accelerated GPU Scheduling) is ON: disable HAGS in Windows Graphics Settings if Adrenalin timeouts or DX12 stutters occur, or use -dx11."
+        }
+    }
+    if ($gpuName -match 'Arc\s*[AB]\d{3}|Alchemist|Battlemage') {
+        $warnings += "[i] Intel Arc GPU detected ($gpuName): Ensure Resizable BAR (ReBAR) is enabled in BIOS and keep Arc drivers updated for Northlight DX12."
+    }
+    if ($Hw.IsUltrawide) {
+        $warnings += "[i] Ultrawide display detected ($($Hw.ScreenWidth)x$($Hw.ScreenHeight), aspect $($Hw.AspectRatio)): Control v1.30+ supports 21:9 natively (m_fUltrawideMaxCameraNearReduction=0.75); 32:9 users can add PCGamingWiki aspect-ratio patches if HUD/pillarboxing bothers you."
     }
     if ($Hw.CpuName -match '13th Gen|14th Gen|Core\(TM\) Ultra') {
         $warnings += "[i] Intel 13th/14th Gen / Core Ultra CPU detected: Keep motherboard/laptop BIOS updated (0x12B+ microcode) to prevent voltage instability crashes, and use the P-Core launchers."
@@ -1151,8 +1197,8 @@ GAME INSTALLATION:
 SYSTEM HARDWARE:
   CPU        : $($Hw.CpuName) ($($Hw.CpuCores)C / $($Hw.CpuThreads)T) | Hybrid P/E: $($Hw.IsHybridCpu) (P-Core Mask: $($Hw.PCoreMask))
   RAM        : $($Hw.RamGB) GB
-  Display    : $($Hw.ScreenWidth)x$($Hw.ScreenHeight) @ $($Hw.ScreenHz)Hz | Windows HDR: $($Hw.WindowsHdrOn)
-  Hybrid MUX : $($Hw.IsHybridLaptop)
+  Display    : $($Hw.ScreenWidth)x$($Hw.ScreenHeight) @ $($Hw.ScreenHz)Hz (Aspect: $($Hw.AspectRatio), Ultrawide: $($Hw.IsUltrawide)) | Windows HDR: $($Hw.WindowsHdrOn)
+  Hybrid MUX : $($Hw.IsHybridLaptop) | Windows HAGS: $($Hw.HagsEnabled)
 GPUs:
 $gpuLines
 
@@ -1177,7 +1223,8 @@ GPU OVERLAY + LONG SESSION CHECKLIST:
      - Power Management Mode: Prefer Maximum Performance (for Control only; keep laptops on AC).
   3. Hybrid Laptop Display Mode: Avoid 'Automatic Display Switching' if 1b8 blackouts occur; use 'Optimus' or 'Dedicated GPU Only'.
   4. NVIDIA Overlay (Alt+Z): Keep 'Desktop Capture' OFF and 'Game Filters / Photo Mode' OFF during long recordings.
-  5. Steam Achievements: 100% SAFE (renderer.ini edits, launch flags, and P-core affinity do not disable achievements).
+  5. Controller / Audio Stutter Fix: If gamepads cause micro-stutters, disable 'Steam Input' (Steam -> Control Properties -> Controller) and keep Windows Sound playback at 24-bit 48000 Hz (not 192000 Hz) to stop audio crackle.
+  6. Steam Achievements: 100% SAFE (renderer.ini edits, launch flags, and P-core affinity do not disable achievements).
 ====================================================================
 "@
     [System.IO.File]::WriteAllText($ReportPath, $report, (New-Object System.Text.UTF8Encoding($false)))
@@ -1320,14 +1367,15 @@ if ($Mode -eq 'Menu') {
         '4' { $chosenPreset = if ($isRtxGpu) { 'HighRT8GB_DX12' } else { 'High8GB_DX12' }; $CreateDesktopShortcuts = $true }
         '5' {
             Write-Host "`nAll Presets:" -ForegroundColor Cyan
-            Write-Host "  1) SmoothPerf_DX12     - RTX Smooth Playback (DX12 + DLSS, Medium Textures, Low Shaders)"
-            Write-Host "  2) SmoothPerf_DX11     - Pure Frame-Pacing Smoothness (DX11, Zero Texture Bug)"
-            Write-Host "  3) MinSpec4GB_DX11     - 3-4GB GPUs (GTX 780 / 1050 Ti / 1650)"
+            Write-Host "  1) SmoothPerf_DX12     - RTX Smooth Playback (DX12 + 83% DLSS Anti-Fizzle, Ultra LOD, High Shadows)"
+            Write-Host "  2) SmoothPerf_DX11     - Pure Frame-Pacing Smoothness (DX11 Native, Zero Texture/DLSS Ringing Bug)"
+            Write-Host "  3) MinSpec4GB_DX11     - 3-4GB GPUs (GTX 780 / 1050 Ti / 1650 / R9 280X)"
             Write-Host "  4) Balanced6GB_DX12    - 6GB GPUs (RTX 2060 / 3050 6GB) Balanced Clarity"
             Write-Host "  5) VanillaSafe6GB_DX11 - 6GB Pure DX11 High Textures"
-            Write-Host "  6) High8GB_DX12        - 8GB+ GPUs High Raster (RTX 3060-5090 / RX)"
+            Write-Host "  6) High8GB_DX12        - 8GB+ GPUs High Raster (1080p/1440p/4K)"
             Write-Host "  7) HighRT8GB_DX12      - 8GB+ RTX Opaque Ray Tracing + DLSS Quality"
-            $pSel = Read-Host "Pick preset [1-7]"
+            Write-Host "  8) NativeDLAA_DX12     - 100% Native DLAA Clarity (Zero Upscaling Ghosting, 8GB+ or 60 FPS Cap)"
+            $pSel = Read-Host "Pick preset [1-8]"
             $chosenPreset = switch ($pSel) {
                 '1' { 'SmoothPerf_DX12' }
                 '2' { 'SmoothPerf_DX11' }
@@ -1336,6 +1384,7 @@ if ($Mode -eq 'Menu') {
                 '5' { 'VanillaSafe6GB_DX11' }
                 '6' { 'High8GB_DX12' }
                 '7' { 'HighRT8GB_DX12' }
+                '8' { 'NativeDLAA_DX12' }
                 default { $autoName }
             }
             $CreateDesktopShortcuts = $true
