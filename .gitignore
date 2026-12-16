@@ -1,0 +1,8 @@
+# Personal backups, generated hardware reports, and machine-specific launchers
+backups/
+launchers/
+DIAGNOSTIC_REPORT.txt
+*.bak
+*.zip
+*.rar
+*.log

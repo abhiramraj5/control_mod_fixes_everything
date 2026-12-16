@@ -1,0 +1,1247 @@
+<#
+.SYNOPSIS
+    Universal Hardware-Aware Fix & Optimizer Toolkit for Control & Control Ultimate Edition.
+.DESCRIPTION
+    Author: razzprime23
+    Safely diagnoses hardware (true 64-bit VRAM, DPI-safe physical display resolution & Hz,
+    hybrid CPU P-cores, HDR display state, Optimus laptop GPUs, driver status), backs up
+    renderer.ini, and applies balanced presets that eliminate black screens, blurry textures,
+    TAA/film-grain ghosting, and frame-pacing stutters while keeping Steam Achievements and
+    GPU Overlays (NVIDIA Alt+Z / AMD / Steam) safe.
+#>
+[CmdletBinding()]
+param(
+    [ValidateSet('Menu', 'Auto', 'Restore', 'Preset', 'Launchers')]
+    [string]$Mode = 'Menu',
+    [ValidateSet('Auto', 'SmoothPerf_DX12', 'SmoothPerf_DX11', 'MinSpec4GB_DX11', 'Balanced6GB_DX12', 'VanillaSafe6GB_DX11', 'High8GB_DX12', 'HighRT8GB_DX12')]
+    [string]$Preset = 'Auto',
+    [string]$GamePath = '',
+    [switch]$CreateDesktopShortcuts,
+    [switch]$NoPause
+)
+
+$ErrorActionPreference = 'Stop'
+$ScriptRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
+$PackageRoot = Split-Path -Parent $ScriptRoot
+$PackageFolderName = Split-Path -Leaf $PackageRoot
+$BackupRoot = Join-Path $PackageRoot 'backups'
+$LaunchersDir = Join-Path $PackageRoot 'launchers'
+$ReportPath = Join-Path $PackageRoot 'DIAGNOSTIC_REPORT.txt'
+
+# --- Hybrid CPU P-Core Topology & DPI-Safe Display Detector (Win32 API) ---
+$NativeHelpersSource = @'
+using System;
+using System.Runtime.InteropServices;
+using System.Collections.Generic;
+
+public class ControlFixCpuTopo {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetLogicalProcessorInformationEx(int RelationshipType, IntPtr Buffer, ref uint ReturnedLength);
+    public static string GetInfo() {
+        uint len = 0;
+        GetLogicalProcessorInformationEx(0, IntPtr.Zero, ref len);
+        if (len == 0) return "UNKNOWN|0";
+        IntPtr buf = Marshal.AllocHGlobal((int)len);
+        try {
+            if (!GetLogicalProcessorInformationEx(0, buf, ref len)) return "UNKNOWN|0";
+            int offset = 0;
+            var cores = new List<Tuple<byte, ulong>>();
+            byte maxEff = 0; byte minEff = 255;
+            while (offset < len) {
+                int rel = Marshal.ReadInt32(buf, offset);
+                int size = Marshal.ReadInt32(buf, offset + 4);
+                if (size <= 0) break;
+                if (rel == 0 && offset + 40 <= len) {
+                    byte eff = Marshal.ReadByte(buf, offset + 9);
+                    ushort grpCount = (ushort)Marshal.ReadInt16(buf, offset + 30);
+                    if (grpCount >= 1) {
+                        ulong mask = unchecked((ulong)Marshal.ReadIntPtr(buf, offset + 32).ToInt64());
+                        cores.Add(Tuple.Create(eff, mask));
+                        if (eff > maxEff) maxEff = eff;
+                        if (eff < minEff) minEff = eff;
+                    }
+                }
+                offset += size;
+            }
+            if (cores.Count == 0 || maxEff == minEff) return "STANDARD|0";
+            ulong pMask = 0;
+            int pCount = 0;
+            foreach (var c in cores) {
+                if (c.Item1 == maxEff) { pMask |= c.Item2; pCount++; }
+            }
+            return "HYBRID|" + pMask.ToString() + "|" + pCount + "|" + cores.Count;
+        } finally {
+            Marshal.FreeHGlobal(buf);
+        }
+    }
+}
+
+public class ControlFixDisplayInfo {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct DEVMODEW {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmDeviceName;
+        public short dmSpecVersion;
+        public short dmDriverVersion;
+        public short dmSize;
+        public short dmDriverExtra;
+        public int dmFields;
+        public int dmPositionX;
+        public int dmPositionY;
+        public int dmDisplayOrientation;
+        public int dmDisplayFixedOutput;
+        public short dmColor;
+        public short dmDuplex;
+        public short dmYResolution;
+        public short dmTTOption;
+        public short dmCollate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string dmFormName;
+        public short dmLogPixels;
+        public int dmBitsPerPel;
+        public int dmPelsWidth;
+        public int dmPelsHeight;
+        public int dmDisplayFlags;
+        public int dmDisplayFrequency;
+        public int dmICMMethod;
+        public int dmICMIntent;
+        public int dmMediaType;
+        public int dmDitherType;
+        public int dmReserved1;
+        public int dmReserved2;
+        public int dmPanningWidth;
+        public int dmPanningHeight;
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern bool EnumDisplaySettingsW(string lpszDeviceName, int iModeNum, ref DEVMODEW lpDevMode);
+
+    public static string GetPrimaryMode(string deviceName) {
+        DEVMODEW dm = new DEVMODEW();
+        dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODEW));
+        if (EnumDisplaySettingsW(string.IsNullOrEmpty(deviceName) ? null : deviceName, -1, ref dm)) {
+            return dm.dmPelsWidth + "|" + dm.dmPelsHeight + "|" + dm.dmDisplayFrequency;
+        }
+        return "";
+    }
+}
+'@
+
+function Write-Banner {
+    param([string]$Title)
+    Write-Host ""
+    Write-Host "==================================================================" -ForegroundColor Cyan
+    Write-Host "  $Title" -ForegroundColor White
+    Write-Host "==================================================================" -ForegroundColor Cyan
+}
+
+function Get-PrimaryScreenInfo {
+    try {
+        Add-Type -TypeDefinition $NativeHelpersSource -ErrorAction SilentlyContinue | Out-Null
+        Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
+        $devName = $null
+        try { $devName = [System.Windows.Forms.Screen]::PrimaryScreen.DeviceName } catch {}
+        $mode = [ControlFixDisplayInfo]::GetPrimaryMode($devName)
+        if ($mode -and $mode -match '^(\d+)\|(\d+)\|(\d+)$') {
+            $w = [int]$Matches[1]; $h = [int]$Matches[2]; $hz = [int]$Matches[3]
+            if ($w -gt 0 -and $h -gt 0) {
+                return [PSCustomObject]@{
+                    Width  = $w
+                    Height = $h
+                    Hz     = if ($hz -gt 0) { $hz } else { 60 }
+                }
+            }
+        }
+    } catch {}
+
+    try {
+        $vc = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.CurrentHorizontalResolution -gt 0 } | Select-Object -First 1
+        if ($vc) {
+            return [PSCustomObject]@{
+                Width  = [int]$vc.CurrentHorizontalResolution
+                Height = [int]$vc.CurrentVerticalResolution
+                Hz     = if ($vc.CurrentRefreshRate) { [int]$vc.CurrentRefreshRate } else { 60 }
+            }
+        }
+    } catch {}
+
+    return [PSCustomObject]@{ Width = 1920; Height = 1080; Hz = 60 }
+}
+
+function Get-WindowsHdrEnabled {
+    try {
+        $store = "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers\MonitorDataStore"
+        if (Test-Path $store) {
+            $monitors = Get-ChildItem $store -ErrorAction SilentlyContinue
+            foreach ($m in $monitors) {
+                $props = Get-ItemProperty $m.PSPath -ErrorAction SilentlyContinue
+                if ($props.HDREnabled -eq 1 -or $props.AdvancedColorEnabled -eq 1) {
+                    return $true
+                }
+            }
+        }
+    } catch {}
+    return $false
+}
+
+function Get-GpuInventory {
+    $gpus = @()
+    $regBase = "HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
+    if (Test-Path $regBase) {
+        Get-ChildItem $regBase -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^\d{4}$' } | ForEach-Object {
+            $p = Get-ItemProperty $_.PSPath -ErrorAction SilentlyContinue
+            if ($p.DriverDesc) {
+                $vramBytes = 0L
+                if ($p.'HardwareInformation.qwMemorySize' -is [int64] -or $p.'HardwareInformation.qwMemorySize' -is [uint64] -or $p.'HardwareInformation.qwMemorySize' -is [int]) {
+                    $vramBytes = [int64]$p.'HardwareInformation.qwMemorySize'
+                } elseif ($p.'HardwareInformation.MemorySize' -is [byte[]]) {
+                    $vramBytes = [int64][BitConverter]::ToUInt32($p.'HardwareInformation.MemorySize', 0)
+                } elseif ($p.'HardwareInformation.MemorySize' -is [int] -or $p.'HardwareInformation.MemorySize' -is [int64]) {
+                    $vramBytes = [int64]$p.'HardwareInformation.MemorySize'
+                }
+                $vramGB = [Math]::Round($vramBytes / 1GB, 2)
+                $desc = [string]$p.DriverDesc
+                $drvVer = [string]$p.DriverVersion
+                $isIntegrated = ($desc -match 'Intel.*(UHD|HD Graphics|Iris)|AMD Radeon\(TM\) Graphics|Microsoft Basic Display|Virtual|Remote|VMware|VirtualBox') -or
+                                ($desc -match 'Intel\(R\) Arc\(TM\) Graphics')
+                $isDiscrete = (-not $isIntegrated) -and ($desc -match 'NVIDIA|GeForce|RTX|GTX|TITAN|Quadro|Radeon RX|Radeon Pro|Radeon R[579]|Radeon HD|Arc\s*[AB]\d{3}|Alchemist|Battlemage')
+                $isNvidia = ($desc -match 'NVIDIA|GeForce|RTX|GTX|TITAN|Quadro')
+                $isRtx = ($desc -match 'RTX')
+                $isAmd = ($desc -match 'AMD|Radeon')
+                $shortDrv = ''
+                if ($isNvidia -and $drvVer -match '(\d+)\.(\d+)$') {
+                    $tail = ($Matches[1] + $Matches[2])
+                    if ($tail.Length -ge 5) {
+                        $last5 = $tail.Substring($tail.Length - 5)
+                        $shortDrv = $last5.Substring(0, 3) + '.' + $last5.Substring(3, 2)
+                    }
+                }
+                $gpus += [PSCustomObject]@{
+                    Name          = $desc
+                    VramGB        = $vramGB
+                    DriverVersion = $drvVer
+                    ShortDriver   = $shortDrv
+                    IsDiscrete    = $isDiscrete
+                    IsNvidia      = $isNvidia
+                    IsRtx         = $isRtx
+                    IsAmd         = $isAmd
+                }
+            }
+        }
+    }
+
+    # Enrich NVIDIA GPU(s) with exact nvidia-smi driver version & memory if present
+    $smiExe = $null
+    $smiCmd = Get-Command nvidia-smi.exe -ErrorAction SilentlyContinue
+    if ($smiCmd) { $smiExe = $smiCmd.Source }
+    elseif (Test-Path "$env:ProgramFiles\NVIDIA Corporation\NVSMI\nvidia-smi.exe") {
+        $smiExe = "$env:ProgramFiles\NVIDIA Corporation\NVSMI\nvidia-smi.exe"
+    }
+    if ($smiExe) {
+        try {
+            $lines = & $smiExe --query-gpu=name,driver_version,memory.total --format=csv,noheader 2>$null
+            foreach ($out in $lines) {
+                if (-not $out) { continue }
+                $parts = $out -split ','
+                if ($parts.Count -ge 3) {
+                    $nvName = $parts[0].Trim()
+                    $nvDrv = $parts[1].Trim()
+                    $nvMb = 0.0
+                    [double]::TryParse(($parts[2] -replace '[^\d.]', '').Trim(), [ref]$nvMb) | Out-Null
+                    $matched = $gpus | Where-Object { $_.IsNvidia -and ($_.Name -like "*$nvName*" -or $nvName -like "*$($_.Name)*") }
+                    if (-not $matched) { $matched = $gpus | Where-Object { $_.IsNvidia } }
+                    foreach ($g in $matched) {
+                        if ($nvDrv) { $g.ShortDriver = $nvDrv }
+                        if ($nvMb -gt 0) { $g.VramGB = [Math]::Round($nvMb / 1024, 2) }
+                    }
+                }
+            }
+        } catch {}
+    }
+    return $gpus
+}
+
+function Get-HardwareProfile {
+    $gpus = Get-GpuInventory
+    $primaryGpu = ($gpus | Where-Object { $_.IsDiscrete } | Select-Object -First 1)
+    if (-not $primaryGpu) { $primaryGpu = ($gpus | Select-Object -First 1) }
+    $hasIntegrated = @($gpus | Where-Object { -not $_.IsDiscrete }).Count -gt 0
+    $isHybridLaptop = ($hasIntegrated -and @($gpus | Where-Object { $_.IsDiscrete }).Count -gt 0)
+
+    $screen = Get-PrimaryScreenInfo
+    $hdrOn = Get-WindowsHdrEnabled
+    $cpu = Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1
+    $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction SilentlyContinue
+    $ramGB = if ($cs -and $cs.TotalPhysicalMemory) { [Math]::Round($cs.TotalPhysicalMemory / 1GB, 1) } else { 16.0 }
+
+    Add-Type -TypeDefinition $NativeHelpersSource -ErrorAction SilentlyContinue | Out-Null
+    $topoRaw = [ControlFixCpuTopo]::GetInfo()
+    $topoParts = $topoRaw -split '\|'
+    $isHybridCpu = ($topoParts[0] -eq 'HYBRID')
+    $pCoreMask = if ($isHybridCpu) { [uint64]$topoParts[1] } else { 0 }
+
+    $mpoVal = $null
+    try {
+        $mpoVal = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\Dwm" -Name OverlayTestMode -ErrorAction SilentlyContinue).OverlayTestMode
+    } catch {}
+
+    $cfgDx12 = 'Default (System ON)'; $cfgDx11 = 'Default (System ON)'
+    try {
+        $v12 = (Get-ProcessMitigation -Name "Control_DX12.exe" -ErrorAction SilentlyContinue).CFG.Enable
+        if ($v12 -and $v12 -ne 'NOTSET') { $cfgDx12 = [string]$v12 }
+        $v11 = (Get-ProcessMitigation -Name "Control_DX11.exe" -ErrorAction SilentlyContinue).CFG.Enable
+        if ($v11 -and $v11 -ne 'NOTSET') { $cfgDx11 = [string]$v11 }
+    } catch {}
+
+    return [PSCustomObject]@{
+        CpuName         = if ($cpu) { [string]$cpu.Name } else { 'Unknown CPU' }
+        CpuCores        = if ($cpu) { [int]$cpu.NumberOfCores } else { 4 }
+        CpuThreads      = if ($cpu) { [int]$cpu.NumberOfLogicalProcessors } else { 4 }
+        IsHybridCpu     = $isHybridCpu
+        PCoreMask       = $pCoreMask
+        RamGB           = $ramGB
+        PrimaryGpu      = $primaryGpu
+        AllGpus         = $gpus
+        IsHybridLaptop  = $isHybridLaptop
+        ScreenWidth     = $screen.Width
+        ScreenHeight    = $screen.Height
+        ScreenHz        = $screen.Hz
+        WindowsHdrOn    = $hdrOn
+        MpoDisabled     = ($mpoVal -eq 5)
+        CfgDx12State    = $cfgDx12
+        CfgDx11State    = $cfgDx11
+    }
+}
+
+function Find-ControlInstallPath {
+    param([string]$PreferredPath)
+    if ($PreferredPath -and ((Test-Path (Join-Path $PreferredPath 'Control_DX11.exe')) -or (Test-Path (Join-Path $PreferredPath 'Control_DX12.exe')))) {
+        return (Resolve-Path $PreferredPath).Path
+    }
+
+    $candidates = New-Object System.Collections.Generic.List[string]
+    # 1. Steam Registry + libraryfolders.vdf
+    try {
+        $steamPath = (Get-ItemProperty "HKCU:\Software\Valve\Steam" -ErrorAction SilentlyContinue).SteamPath
+        if ($steamPath) {
+            $steamPath = $steamPath -replace '/', '\'
+            $candidates.Add((Join-Path $steamPath 'steamapps\common\Control'))
+            $vdfPaths = @(
+                (Join-Path $steamPath 'steamapps\libraryfolders.vdf'),
+                (Join-Path $steamPath 'config\libraryfolders.vdf')
+            )
+            foreach ($vdf in $vdfPaths) {
+                if (Test-Path $vdf) {
+                    $lines = Get-Content $vdf -ErrorAction SilentlyContinue
+                    foreach ($line in $lines) {
+                        if ($line -match '"path"\s+"([^"]+)"') {
+                            $lib = $Matches[1] -replace '\\\\', '\'
+                            $candidates.Add((Join-Path $lib 'steamapps\common\Control'))
+                        }
+                    }
+                }
+            }
+        }
+    } catch {}
+
+    # 2. Common Steam / Epic / GOG paths across local drives
+    $drives = Get-PSDrive -PSProvider FileSystem | Select-Object -ExpandProperty Root
+    foreach ($d in $drives) {
+        $candidates.Add((Join-Path $d 'Program Files (x86)\Steam\steamapps\common\Control'))
+        $candidates.Add((Join-Path $d 'SteamLibrary\steamapps\common\Control'))
+        $candidates.Add((Join-Path $d 'Program Files\Epic Games\Control'))
+        $candidates.Add((Join-Path $d 'Games\Control'))
+        $candidates.Add((Join-Path $d 'GOG Games\Control'))
+    }
+
+    foreach ($c in ($candidates | Select-Object -Unique)) {
+        if ((Test-Path (Join-Path $c 'Control_DX11.exe')) -or (Test-Path (Join-Path $c 'Control_DX12.exe'))) {
+            return $c
+        }
+    }
+    return $null
+}
+
+function Get-ControlBuildInfo {
+    param([string]$InstallDir)
+    $exe12 = Join-Path $InstallDir 'Control_DX12.exe'
+    $exe11 = Join-Path $InstallDir 'Control_DX11.exe'
+    $target = if (Test-Path $exe12) { $exe12 } else { $exe11 }
+    $ver = if (Test-Path $target) { (Get-Item $target).VersionInfo.FileVersion } else { 'Unknown' }
+    $isV130Plus = ($ver -match '^0\.0\.518' -or (Test-Path (Join-Path $InstallDir 'CheckDXR.dll')))
+    $storeType = if (Test-Path (Join-Path $InstallDir 'steam_api64.dll')) { 'Steam' }
+                 elseif (Test-Path (Join-Path $InstallDir 'EOSSDK-Win64-Shipping.dll')) { 'Epic Games' }
+                 else { 'GOG / Other' }
+    return [PSCustomObject]@{
+        FileVersion = $ver
+        IsV130Plus  = $isV130Plus
+        StoreType   = $storeType
+    }
+}
+
+function Get-VdfAppBlock {
+    param([string]$RawText, [string]$AppId)
+    $m = [regex]::Match($RawText, "`"$AppId`"\s*\{")
+    if (-not $m.Success) { return $null }
+    $start = $m.Index + $m.Length
+    $depth = 1
+    for ($i = $start; $i -lt $RawText.Length; $i++) {
+        $ch = $RawText[$i]
+        if ($ch -eq '{') { $depth++ }
+        elseif ($ch -eq '}') {
+            $depth--
+            if ($depth -eq 0) { return $RawText.Substring($start, $i - $start) }
+        }
+    }
+    return $null
+}
+
+function Get-SteamLaunchOptionStatus {
+    $result = [PSCustomObject]@{
+        Found         = $false
+        SteamRunning  = ($null -ne (Get-Process steam -ErrorAction SilentlyContinue))
+        LaunchOptions = ''
+        VdfPaths      = @()
+    }
+    try {
+        $steamPath = (Get-ItemProperty "HKCU:\Software\Valve\Steam" -ErrorAction SilentlyContinue).SteamPath
+        if (-not $steamPath) { return $result }
+        $steamPath = $steamPath -replace '/', '\'
+        $userdata = Join-Path $steamPath 'userdata'
+        if (-not (Test-Path $userdata)) { return $result }
+        $vdfs = Get-ChildItem $userdata -Filter 'localconfig.vdf' -Recurse -ErrorAction SilentlyContinue
+        foreach ($vdf in $vdfs) {
+            $raw = Get-Content $vdf.FullName -Raw -ErrorAction SilentlyContinue
+            $blk = Get-VdfAppBlock -RawText $raw -AppId '870780'
+            if ($blk) {
+                $result.Found = $true
+                $result.VdfPaths += $vdf.FullName
+                if ($blk -match '"LaunchOptions"\s+"([^"]*)"') {
+                    $result.LaunchOptions = $Matches[1]
+                }
+            }
+        }
+    } catch {}
+    return $result
+}
+
+function Backup-RendererIni {
+    param([string]$InstallDir)
+    $iniPath = Join-Path $InstallDir 'renderer.ini'
+    if (-not (Test-Path $iniPath)) { return $null }
+
+    New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null
+    $gameBackupDir = Join-Path $InstallDir '_control_fixes_backups'
+    New-Item -ItemType Directory -Force -Path $gameBackupDir | Out-Null
+
+    $origPkg = Join-Path $BackupRoot 'renderer.ini.original_backup.json'
+    $origGame = Join-Path $gameBackupDir 'renderer.ini.original_backup.json'
+    if (-not (Test-Path $origPkg)) { Copy-Item $iniPath $origPkg -Force }
+    if (-not (Test-Path $origGame)) { Copy-Item $iniPath $origGame -Force }
+
+    $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+    $snapPkg = Join-Path $BackupRoot "renderer.ini.$stamp.bak"
+    Copy-Item $iniPath $snapPkg -Force
+    return $snapPkg
+}
+
+function Select-FolderDialog {
+    param([string]$InitialPath = '')
+    try {
+        Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+        $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+        $dlg.Description = "Select your Control game folder (contains Control_DX11.exe / Control_DX12.exe)"
+        if ($InitialPath -and (Test-Path $InitialPath)) { $dlg.SelectedPath = $InitialPath }
+        $dlg.ShowNewFolderButton = $false
+        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+            return $dlg.SelectedPath
+        }
+    } catch {}
+    return $null
+}
+
+function Select-ControlInstallPathInteractive {
+    param([string]$AutoDetectedPath)
+    Write-Banner "Step 1: Locate Your Control Game Folder"
+    Write-Host "How to find it in Steam (takes 5 seconds):" -ForegroundColor Cyan
+    Write-Host "  1. Open Steam -> Click 'Control Ultimate Edition'" -ForegroundColor White
+    Write-Host "  2. Click the Gear icon (Settings) on the right -> Manage -> Browse local files" -ForegroundColor White
+    Write-Host "  3. That opens your game folder (e.g. ...\Steam\steamapps\common\Control)" -ForegroundColor Gray
+    Write-Host ""
+    if ($AutoDetectedPath) {
+        Write-Host "Auto-detected Control folder:" -ForegroundColor Green
+        Write-Host "  $AutoDetectedPath" -ForegroundColor White
+        Write-Host ""
+        Write-Host "  [1] Use this folder (Recommended)" -ForegroundColor White
+        Write-Host "  [2] Browse for a different folder (Windows Folder Picker)"
+        Write-Host "  [3] Paste a custom folder path manually"
+        $sel = Read-Host "`nChoose [1-3] (Enter = 1)"
+        if ([string]::IsNullOrWhiteSpace($sel) -or $sel -eq '1') { return $AutoDetectedPath }
+        if ($sel -eq '2') {
+            $picked = Select-FolderDialog -InitialPath $AutoDetectedPath
+            if ($picked -and ((Test-Path (Join-Path $picked 'Control_DX11.exe')) -or (Test-Path (Join-Path $picked 'Control_DX12.exe')))) {
+                return $picked
+            }
+            Write-Host "[!] Selected folder does not contain Control_DX11.exe / Control_DX12.exe." -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "Control folder was not auto-detected." -ForegroundColor Yellow
+        Write-Host "  [1] Open Windows Folder Picker" -ForegroundColor White
+        Write-Host "  [2] Paste folder path manually"
+        $sel = Read-Host "`nChoose [1-2]"
+        if ($sel -eq '1') {
+            $picked = Select-FolderDialog
+            if ($picked -and ((Test-Path (Join-Path $picked 'Control_DX11.exe')) -or (Test-Path (Join-Path $picked 'Control_DX12.exe')))) {
+                return $picked
+            }
+            Write-Host "[!] Selected folder does not contain Control_DX11.exe / Control_DX12.exe." -ForegroundColor Yellow
+        }
+    }
+
+    while ($true) {
+        $manual = Read-Host "Paste full path to your Control folder (or type Q to quit)"
+        if ($manual -match '^[Qq]$') { exit 0 }
+        $manual = $manual.Trim('"').Trim()
+        if ($manual -and ((Test-Path (Join-Path $manual 'Control_DX11.exe')) -or (Test-Path (Join-Path $manual 'Control_DX12.exe')))) {
+            return $manual
+        }
+        Write-Host "[!] Could not find Control_DX11.exe or Control_DX12.exe in '$manual'. Try again." -ForegroundColor Red
+    }
+}
+
+function Get-RecommendedPresetName {
+    param($Hw)
+    $vram = if ($Hw.PrimaryGpu) { $Hw.PrimaryGpu.VramGB } else { 4.0 }
+    $isRtx = if ($Hw.PrimaryGpu) { $Hw.PrimaryGpu.IsRtx } else { $false }
+    if ($vram -lt 4.5) { return 'MinSpec4GB_DX11' }
+    if ($vram -lt 6.5) {
+        if ($isRtx) { return 'SmoothPerf_DX12' }
+        return 'SmoothPerf_DX11'
+    }
+    return 'High8GB_DX12'
+}
+
+function Get-ScaledRenderResolution {
+    param([int]$OutW, [int]$OutH, [double]$Scale)
+    $rw = [int]([Math]::Round(($OutW * $Scale) / 8.0) * 8)
+    $rh = [int]([Math]::Round(($OutH * $Scale) / 8.0) * 8)
+    if ($OutW -eq 1920 -and $OutH -eq 1080 -and [Math]::Abs($Scale - 0.6667) -lt 0.02) {
+        $rw = 1280; $rh = 720
+    }
+    return @($rw, $rh)
+}
+
+function Get-PresetMeta {
+    param([string]$PresetName, $Hw)
+    $outW = $Hw.ScreenWidth
+    $outH = $Hw.ScreenHeight
+    $allowHdr = if ($Hw.WindowsHdrOn) { 1 } else { 0 }
+    $vram = if ($Hw.PrimaryGpu) { $Hw.PrimaryGpu.VramGB } else { 4.0 }
+    $isRtx = if ($Hw.PrimaryGpu) { $Hw.PrimaryGpu.IsRtx } else { $false }
+    $gpuName = if ($Hw.PrimaryGpu) { $Hw.PrimaryGpu.Name } else { '' }
+    $isRtx4050Plus = ($isRtx -and ($gpuName -match 'RTX\s*(40|50)\d{2}'))
+
+    # Full v1.30 schema defaults + base stability fixes (Borderless=1, Fullscreen=2, Window=0)
+    $base = [ordered]@{
+        objectType                         = 'rend::UserRendererSettings'
+        objectVersion                      = 22
+        m_iOutputResolutionX               = $outW
+        m_iOutputResolutionY               = $outH
+        m_iRenderResolutionX               = $outW
+        m_iRenderResolutionY               = $outH
+        m_iLastWindowSizeX                 = 0
+        m_iLastWindowSizeY                 = 0
+        m_eWindowMode                      = 1          # Borderless (0=Window, 1=Borderless, 2=Fullscreen)
+        m_eVSync                           = 0          # Avoid 120/144Hz half-rate stutter; cap via GPU driver
+        m_bFilmGrain                       = $false     # Stops TAA/DLSS ghosting & film noise
+        m_bVignette                        = $false     # Cleaner visibility in dark sectors
+        m_bDepthOfField                    = $false     # Sharper distant clarity
+        m_eVolumeLightQuality              = 0
+        m_eVolumetricSpotLightQuality      = 0
+        m_eShadowResolutionQuality         = 0
+        m_eShadowFilteringQuality          = 0
+        m_eTextureResolution               = 1
+        m_eTextureFilteringQuality         = 2
+        m_eLodDetail                       = 1
+        m_eSSAOQuality                     = 1
+        m_eSSRQuality                      = 0
+        m_eEffectQuality                   = 1
+        m_eFoliageQuality                  = 0
+        m_eMotionBlur                      = 0          # Stops smearing/trailing
+        m_eGIQuality                       = 0
+        m_eMSAAQuality                     = 0          # Disabled (heavy & unneeded with TAA/DLSS)
+        m_eRTReflectionQuality             = 0
+        m_eRTTransparentQuality            = 0
+        m_eRTIndirectDiffuseQuality        = 0
+        m_eRTSpotContactShadowQuality      = 0
+        m_eRTDebrisQuality                 = 0
+        m_iRTSamplesCount                  = 1
+        m_eDLSSQuality                     = 0
+        m_eSDFQuality                      = 0
+        m_eBuffersQuality                  = 1
+        m_ePostProcessQuality              = 0
+        m_eAllowHDR                        = $allowHdr  # Strictly match Windows HDR state
+        m_eHDRPreset                       = if ($allowHdr -eq 1) { 2 } else { 0 }
+        m_fHDRPaperWhiteNits               = 203.0
+        m_fHDRUIPaperWhiteNits             = 203.0
+        m_fHDRMaxNitsOverride              = -1.0
+        m_bForceSRGBSDRDisplayEncoding     = $false
+        m_fFOVMultiplier                   = 1.0
+        m_bSkipIntroVideos                 = $true
+        m_bUncapFPS                        = $false
+        m_fUltrawideMaxCameraNearReduction = 0.75
+        m_bDLSSConservativeMipBias         = $false
+        m_bDLSSLegacyModel                 = $true      # CNN model saves 5-10% Tensor overhead on 6GB / RTX 20-30
+    }
+
+    switch ($PresetName) {
+        'SmoothPerf_DX12' {
+            if ($isRtx) {
+                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.6667
+                $base.m_iRenderResolutionX = $res[0]
+                $base.m_iRenderResolutionY = $res[1]
+                $base.m_eDLSSQuality = 1            # DLSS Super Resolution (~44% fewer shaded pixels)
+            } else {
+                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.85
+                $base.m_iRenderResolutionX = $res[0]
+                $base.m_iRenderResolutionY = $res[1]
+                $base.m_eDLSSQuality = 0
+            }
+            $base.m_eTextureResolution = if ($vram -ge 7.5) { 2 } else { 1 }  # Prevents 6GB DX12 pool collapse
+            $base.m_eTextureFilteringQuality = 2
+            $base.m_eLodDetail = 1
+            $base.m_eShadowResolutionQuality = 0
+            $base.m_eShadowFilteringQuality = 0
+            $base.m_eVolumeLightQuality = 0
+            $base.m_eVolumetricSpotLightQuality = 0
+            $base.m_eSSAOQuality = 1
+            $base.m_eSSRQuality = 0
+            $base.m_eGIQuality = 0
+            $base.m_eEffectQuality = 1
+            $base.m_eFoliageQuality = 0
+            $base.m_eBuffersQuality = 1
+            $base.m_ePostProcessQuality = 0
+            $api = '-dx12'
+            $desc = 'Smooth Playback & Max FPS (DX12 + DLSS Quality, Non-Blurry Medium/High Textures, Cool Temps, Overlay Safe)'
+        }
+        'SmoothPerf_DX11' {
+            $scale = if ($vram -lt 3.5) { 0.75 } elseif ($vram -lt 4.5) { 0.85 } else { 1.0 }
+            $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale $scale
+            $base.m_iRenderResolutionX = $res[0]
+            $base.m_iRenderResolutionY = $res[1]
+            $base.m_eDLSSQuality = 0
+            $base.m_eTextureResolution = if ($vram -ge 5.5) { 2 } else { 1 }  # High safe on DX11 >=6GB
+            $base.m_eTextureFilteringQuality = 2
+            $base.m_eLodDetail = 1
+            $base.m_eShadowResolutionQuality = 0
+            $base.m_eShadowFilteringQuality = 0
+            $base.m_eVolumeLightQuality = 0
+            $base.m_eVolumetricSpotLightQuality = 0
+            $base.m_eSSAOQuality = 1
+            $base.m_eSSRQuality = 0                 # Stops DX11 reflection grain & mid-game blackout glitch
+            $base.m_eGIQuality = 0
+            $base.m_eEffectQuality = 1
+            $base.m_eFoliageQuality = 0
+            $base.m_eBuffersQuality = 1
+            $base.m_ePostProcessQuality = 0
+            $api = '-dx11'
+            $desc = 'Maximum Frame-Pacing Smoothness (DX11, Zero DX12 Texture Bug, Low Shader Overhead)'
+        }
+        'MinSpec4GB_DX11' {
+            $scale = if ($vram -lt 3.5) { 0.75 } else { 0.85 }
+            $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale $scale
+            $base.m_iRenderResolutionX = $res[0]
+            $base.m_iRenderResolutionY = $res[1]
+            $base.m_eDLSSQuality = 0
+            $base.m_eTextureResolution = 1          # Medium (much sharper than Low 0, fits 4GB)
+            $base.m_eTextureFilteringQuality = 1
+            $base.m_eLodDetail = 1
+            $base.m_eShadowResolutionQuality = 0
+            $base.m_eShadowFilteringQuality = 0
+            $base.m_eVolumeLightQuality = 0
+            $base.m_eVolumetricSpotLightQuality = 0
+            $base.m_eSSAOQuality = 1
+            $base.m_eSSRQuality = 0
+            $base.m_eGIQuality = 0
+            $base.m_eEffectQuality = 1
+            $base.m_eFoliageQuality = 0
+            $base.m_eBuffersQuality = 1
+            $base.m_ePostProcessQuality = 0
+            $api = '-dx11'
+            $desc = '3-4GB / Min-Spec Safe (DX11, Medium Textures, Scaled Render Res)'
+        }
+        'Balanced6GB_DX12' {
+            if ($isRtx) {
+                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.6667
+                $base.m_iRenderResolutionX = $res[0]
+                $base.m_iRenderResolutionY = $res[1]
+                $base.m_eDLSSQuality = 1
+            } else {
+                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.85
+                $base.m_iRenderResolutionX = $res[0]
+                $base.m_iRenderResolutionY = $res[1]
+                $base.m_eDLSSQuality = 0
+            }
+            $base.m_eTextureResolution = 1          # CRITICAL: Medium prevents 6GB DX12 pool collapse
+            $base.m_eTextureFilteringQuality = 2
+            $base.m_eLodDetail = 1
+            $base.m_eShadowResolutionQuality = 1
+            $base.m_eShadowFilteringQuality = 1
+            $base.m_eVolumeLightQuality = 1
+            $base.m_eVolumetricSpotLightQuality = 0
+            $base.m_eSSAOQuality = 1
+            $base.m_eSSRQuality = 1
+            $base.m_eGIQuality = 1
+            $base.m_eEffectQuality = 1
+            $base.m_eFoliageQuality = 1
+            $base.m_eBuffersQuality = 1
+            $base.m_ePostProcessQuality = 1
+            $api = '-dx12'
+            $desc = '6GB VRAM Balanced (DX12 + DLSS Quality, Medium Textures, RT Off, Overlay Safe)'
+        }
+        'VanillaSafe6GB_DX11' {
+            $base.m_eDLSSQuality = 0
+            $base.m_eTextureResolution = 2          # High textures safe on DX11 >=6GB (no DX12 pool bug)
+            $base.m_eTextureFilteringQuality = 2
+            $base.m_eLodDetail = 1
+            $base.m_eShadowResolutionQuality = 1
+            $base.m_eShadowFilteringQuality = 1
+            $base.m_eVolumeLightQuality = 1
+            $base.m_eVolumetricSpotLightQuality = 0
+            $base.m_eSSAOQuality = 1
+            $base.m_eSSRQuality = 0
+            $base.m_eGIQuality = 1
+            $base.m_eEffectQuality = 1
+            $base.m_eFoliageQuality = 1
+            $base.m_eBuffersQuality = 1
+            $base.m_ePostProcessQuality = 1
+            $api = '-dx11'
+            $desc = '6GB Pure-Vanilla Fallback (DX11, High Textures, Native Res, No Streaming Bug)'
+        }
+        'High8GB_DX12' {
+            if ($isRtx) {
+                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.6667
+                $base.m_iRenderResolutionX = $res[0]
+                $base.m_iRenderResolutionY = $res[1]
+                $base.m_eDLSSQuality = 1
+                if ($isRtx4050Plus) { $base.m_bDLSSLegacyModel = $false }
+            } else {
+                $base.m_eDLSSQuality = 0
+            }
+            $base.m_eTextureResolution = if ($vram -ge 10) { 3 } else { 2 }
+            $base.m_eTextureFilteringQuality = 2
+            $base.m_eLodDetail = 2
+            $base.m_eShadowResolutionQuality = 2
+            $base.m_eShadowFilteringQuality = 2
+            $base.m_eVolumeLightQuality = 1         # Optimal raster/quality balance
+            $base.m_eVolumetricSpotLightQuality = 1
+            $base.m_eSSAOQuality = 1
+            $base.m_eSSRQuality = 2
+            $base.m_eGIQuality = 1
+            $base.m_eEffectQuality = 2
+            $base.m_eFoliageQuality = 2
+            $base.m_eBuffersQuality = 1
+            $base.m_ePostProcessQuality = 1
+            $api = '-dx12'
+            $desc = '8GB+ High Quality (DX12, High/Ultra Textures, Optimized Volumetrics)'
+        }
+        'HighRT8GB_DX12' {
+            if ($isRtx) {
+                $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale 0.6667
+                $base.m_iRenderResolutionX = $res[0]
+                $base.m_iRenderResolutionY = $res[1]
+                $base.m_eDLSSQuality = 1
+                if ($isRtx4050Plus) { $base.m_bDLSSLegacyModel = $false }
+            } else {
+                $base.m_eDLSSQuality = 0
+            }
+            $base.m_eTextureResolution = 2
+            $base.m_eTextureFilteringQuality = 2
+            $base.m_eLodDetail = 2
+            $base.m_eShadowResolutionQuality = 1
+            $base.m_eShadowFilteringQuality = 1
+            $base.m_eVolumeLightQuality = 1
+            $base.m_eVolumetricSpotLightQuality = 0
+            $base.m_eSSAOQuality = 1
+            $base.m_eSSRQuality = 1
+            $base.m_eGIQuality = 1
+            $base.m_eEffectQuality = 1
+            $base.m_eFoliageQuality = 1
+            $base.m_eBuffersQuality = 1
+            $base.m_ePostProcessQuality = 1
+            $base.m_eRTReflectionQuality = 1        # Opaque RT reflections only (best RT ROI)
+            $api = '-dx12'
+            $desc = '8GB+ RTX Opaque Reflections (DX12 + DLSS Quality, High Textures)'
+        }
+    }
+
+    return [PSCustomObject]@{
+        Name           = $PresetName
+        RecommendedApi = $api
+        Description    = $desc
+        Settings       = $base
+    }
+}
+
+function Update-RendererIni {
+    param([string]$InstallDir, [System.Collections.IDictionary]$Updates)
+    $iniPath = Join-Path $InstallDir 'renderer.ini'
+    $data = [ordered]@{}
+    if (Test-Path $iniPath) {
+        $raw = Get-Content $iniPath -Raw -Encoding UTF8
+        $parsed = $raw | ConvertFrom-Json
+        foreach ($prop in $parsed.PSObject.Properties) {
+            $data[$prop.Name] = $prop.Value
+        }
+    }
+
+    foreach ($k in $Updates.Keys) {
+        $data[$k] = $Updates[$k]
+    }
+
+    # Normalize indentation cleanly to Remedy's single-tab JSON format (handles PS 5.1 4-space & PS 7 2-space)
+    $rawJson = $data | ConvertTo-Json -Depth 5
+    $indentUnit = 4
+    if ($rawJson -match '(?m)^( +)"') { $indentUnit = $Matches[1].Length }
+    $json = [regex]::Replace($rawJson, '(?m)^ +', {
+        param($m)
+        "`t" * [int][Math]::Ceiling($m.Value.Length / [double]$indentUnit)
+    })
+    $json = [regex]::Replace($json, '(?m)^(\t*"[^"]+":)  ', '$1 ')
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+    [System.IO.File]::WriteAllText($iniPath, $json, $utf8NoBom)
+    return $iniPath
+}
+
+function New-OptimizedLaunchers {
+    param([string]$InstallDir, $Hw, [switch]$DesktopShortcuts)
+    New-Item -ItemType Directory -Force -Path $LaunchersDir | Out-Null
+
+    $launcherPs1 = Join-Path $LaunchersDir 'Launch-Control-Optimized.ps1'
+    $launcherContent = @'
+param(
+    [ValidateSet('dx12', 'dx11')]
+    [string]$Api = 'dx12',
+    [string]$InstallDir = '',
+    [uint64]$PCoreMask = 0
+)
+$ErrorActionPreference = 'SilentlyContinue'
+
+function Get-PCores {
+    try {
+        Add-Type -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Collections.Generic;
+public class LaunchCpuTopo {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    static extern bool GetLogicalProcessorInformationEx(int RelationshipType, IntPtr Buffer, ref uint ReturnedLength);
+    public static ulong GetMask() {
+        uint len = 0;
+        GetLogicalProcessorInformationEx(0, IntPtr.Zero, ref len);
+        if (len == 0) return 0;
+        IntPtr buf = Marshal.AllocHGlobal((int)len);
+        try {
+            if (!GetLogicalProcessorInformationEx(0, buf, ref len)) return 0;
+            int offset = 0;
+            var cores = new List<Tuple<byte, ulong>>();
+            byte maxEff = 0; byte minEff = 255;
+            while (offset < len) {
+                int rel = Marshal.ReadInt32(buf, offset);
+                int size = Marshal.ReadInt32(buf, offset + 4);
+                if (size <= 0) break;
+                if (rel == 0 && offset + 40 <= len) {
+                    byte eff = Marshal.ReadByte(buf, offset + 9);
+                    ushort grpCount = (ushort)Marshal.ReadInt16(buf, offset + 30);
+                    if (grpCount >= 1) {
+                        ulong mask = unchecked((ulong)Marshal.ReadIntPtr(buf, offset + 32).ToInt64());
+                        cores.Add(Tuple.Create(eff, mask));
+                        if (eff > maxEff) maxEff = eff;
+                        if (eff < minEff) minEff = eff;
+                    }
+                }
+                offset += size;
+            }
+            if (cores.Count == 0 || maxEff == minEff) return 0;
+            ulong pMask = 0;
+            foreach (var c in cores) if (c.Item1 == maxEff) pMask |= c.Item2;
+            return pMask;
+        } finally { Marshal.FreeHGlobal(buf); }
+    }
+}
+"@ -ErrorAction SilentlyContinue | Out-Null
+        return [LaunchCpuTopo]::GetMask()
+    } catch { return 0 }
+}
+
+if (-not $InstallDir -or -not (Test-Path $InstallDir)) {
+    $steamReg = (Get-ItemProperty "HKCU:\Software\Valve\Steam" -ErrorAction SilentlyContinue).SteamPath
+    if ($steamReg) {
+        $cand = Join-Path ($steamReg -replace '/', '\') 'steamapps\common\Control'
+        if (Test-Path $cand) { $InstallDir = $cand }
+    }
+}
+if ($PCoreMask -eq 0) { $PCoreMask = Get-PCores }
+
+$targetExeName = if ($Api -eq 'dx11') { 'Control_DX11.exe' } else { 'Control_DX12.exe' }
+$targetExePath = if ($InstallDir) { Join-Path $InstallDir $targetExeName } else { '' }
+$isSteam = ($InstallDir -and (Test-Path (Join-Path $InstallDir 'steam_api64.dll')))
+$steamRunning = ($null -ne (Get-Process steam -ErrorAction SilentlyContinue))
+
+Write-Host "Starting Control ($($Api.ToUpper()))..." -ForegroundColor Cyan
+if ($isSteam -and $steamRunning) {
+    $steamReg = (Get-ItemProperty "HKCU:\Software\Valve\Steam" -ErrorAction SilentlyContinue).SteamPath
+    $hasMatchingOpt = $false
+    if ($steamReg) {
+        $vdfs = Get-ChildItem (Join-Path ($steamReg -replace '/', '\') 'userdata') -Filter 'localconfig.vdf' -Recurse -ErrorAction SilentlyContinue
+        foreach ($v in $vdfs) {
+            $raw = Get-Content $v.FullName -Raw -ErrorAction SilentlyContinue
+            $m = [regex]::Match($raw, '"870780"\s*\{')
+            if ($m.Success) {
+                $start = $m.Index + $m.Length; $depth = 1; $blk = ''
+                for ($i = $start; $i -lt $raw.Length; $i++) {
+                    if ($raw[$i] -eq '{') { $depth++ }
+                    elseif ($raw[$i] -eq '}') { $depth--; if ($depth -eq 0) { $blk = $raw.Substring($start, $i - $start); break } }
+                }
+                if ($blk -match '"LaunchOptions"\s+"([^"]*)"' -and $Matches[1] -match "(?i)(?:^|\s)-$Api(?:\s|$)") {
+                    $hasMatchingOpt = $true
+                }
+            }
+        }
+    }
+    if ($hasMatchingOpt) {
+        Start-Process "steam://rungameid/870780"
+    } else {
+        Write-Host "TIP: Set Steam Launch Options for Control to -$Api so Steam Play skips the DX popup." -ForegroundColor Yellow
+        if ($targetExePath -and (Test-Path $targetExePath)) {
+            # Scope SteamAppId in child environment only so SteamAPI_RestartAppIfNecessary does not bounce to Steam's default flag
+            $env:SteamAppId = '870780'
+            $env:SteamGameId = '870780'
+            Start-Process -FilePath $targetExePath -WorkingDirectory $InstallDir
+        } else {
+            Start-Process "steam://rungameid/870780"
+        }
+    }
+} elseif ($isSteam -and -not $steamRunning) {
+    Write-Host "Steam is not running; launching via Steam URI (may take extra seconds)..." -ForegroundColor Yellow
+    Start-Process "steam://rungameid/870780"
+} elseif ($targetExePath -and (Test-Path $targetExePath)) {
+    Start-Process -FilePath $targetExePath -WorkingDirectory $InstallDir
+} else {
+    Start-Process "steam://rungameid/870780"
+}
+
+if ($PCoreMask -gt 0) {
+    Write-Host "Waiting for game process to apply Hybrid CPU P-Core affinity (Mask: $PCoreMask)..." -ForegroundColor Gray
+    $deadline = (Get-Date).AddSeconds(45)
+    $applied = $false
+    while ((Get-Date) -lt $deadline) {
+        $proc = Get-Process Control_DX12, Control_DX11 -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($proc) {
+            try {
+                $proc.ProcessorAffinity = [IntPtr][int64]$PCoreMask
+                Write-Host "Applied P-Core affinity to $($proc.ProcessName) (PID $($proc.Id)) - prevents E-core crashes!" -ForegroundColor Green
+                $applied = $true
+                break
+            } catch {}
+        }
+        Start-Sleep -Milliseconds 750
+    }
+    if (-not $applied) {
+        Write-Host "Game window did not initialize within 45s; skipping affinity." -ForegroundColor Yellow
+    }
+}
+'@
+    [System.IO.File]::WriteAllText($launcherPs1, $launcherContent, (New-Object System.Text.UTF8Encoding($false)))
+
+    foreach ($api in @('dx12', 'dx11')) {
+        $batPath = Join-Path $LaunchersDir ("Launch Control ($($api.ToUpper()) Optimized).bat")
+        $bat = "@echo off`r`npowershell -NoProfile -ExecutionPolicy Bypass -File `"%~dp0Launch-Control-Optimized.ps1`" -Api $api -InstallDir `"$InstallDir`" -PCoreMask $($Hw.PCoreMask)`r`n"
+        [System.IO.File]::WriteAllText($batPath, $bat, [System.Text.Encoding]::ASCII)
+    }
+
+    if ($DesktopShortcuts) {
+        $desktop = [Environment]::GetFolderPath('Desktop')
+        $wsh = New-Object -ComObject WScript.Shell
+        foreach ($api in @('dx12', 'dx11')) {
+            $lnkPath = Join-Path $desktop ("Control ($($api.ToUpper()) Optimized).lnk")
+            $s = $wsh.CreateShortcut($lnkPath)
+            $s.TargetPath = 'powershell.exe'
+            $s.Arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$launcherPs1`" -Api $api -InstallDir `"$InstallDir`" -PCoreMask $($Hw.PCoreMask)"
+            $exeIcon = Join-Path $InstallDir ("Control_$($api.ToUpper()).exe")
+            if (Test-Path $exeIcon) { $s.IconLocation = "$exeIcon,0" }
+            $s.WorkingDirectory = $InstallDir
+            $s.Description = "Launch Control ($($api.ToUpper())) with Hybrid CPU P-Core Optimization"
+            $s.Save()
+        }
+    }
+}
+
+function Write-DiagnosticReport {
+    param($Hw, [string]$InstallDir, $Build, $SteamOpt, $PresetMeta, [string]$BackupFile)
+    $gpuLines = if ($Hw.AllGpus -and $Hw.AllGpus.Count -gt 0) {
+        ($Hw.AllGpus | ForEach-Object {
+            "  - $($_.Name) | VRAM: $($_.VramGB) GB | Driver: $($_.DriverVersion)" + $(if ($_.ShortDriver) { " ($($_.ShortDriver))" } else { "" })
+        }) -join "`r`n"
+    } else {
+        "  - No GPU entries detected via display registry."
+    }
+
+    $warnings = @()
+    $gpuName = if ($Hw.PrimaryGpu) { $Hw.PrimaryGpu.Name } else { '' }
+    if ($Hw.IsHybridLaptop) {
+        $warnings += "[i] Hybrid MUX / Optimus laptop detected: If LiveKernelEvent 1b8 black screens occur with Automatic Display Switching, set Display Mode to Optimus or Dedicated GPU Only and apply the Windows MPO tweak."
+    }
+    if ($gpuName -match 'RTX\s*(40|50)\d{2}') {
+        $warnings += "[i] RTX 40/50 Series GPU detected ($gpuName): Cap FPS <= your monitor refresh rate (60-144 FPS) in NVIDIA Control Panel to prevent Northlight high-FPS physics freezes/stutters; switch to DX11 if a driver update causes DX12 RT CTDs."
+    }
+    if ($Hw.PrimaryGpu -and $Hw.PrimaryGpu.IsAmd) {
+        $warnings += "[i] AMD Radeon GPU detected ($gpuName): DLSS is disabled (m_eDLSSQuality=0). If you see Adrenalin driver timeouts or black screens on DX12, turn off Windows HAGS and switch Launch Options to -dx11."
+    }
+    if ($Hw.CpuName -match '13th Gen|14th Gen|Core\(TM\) Ultra') {
+        $warnings += "[i] Intel 13th/14th Gen / Core Ultra CPU detected: Keep motherboard/laptop BIOS updated (0x12B+ microcode) to prevent voltage instability crashes, and use the P-Core launchers."
+    }
+    if (-not $Hw.WindowsHdrOn) {
+        $warnings += "[i] Windows HDR is OFF (SDR panel): Force-disabled m_eAllowHDR=0 in renderer.ini to avoid SDR black-screen / washed-out bugs."
+    }
+    if ($Hw.IsHybridCpu) {
+        $warnings += "[i] Hybrid CPU detected ($($Hw.CpuName)): Use the included Launchers (or Set Affinity) to keep Control on Performance cores (Mask $($Hw.PCoreMask)) and avoid E-core crashes."
+    }
+    if ($SteamOpt.Found -and $SteamOpt.LaunchOptions -notmatch ("(?i)(?:^|\s)" + [regex]::Escape($PresetMeta.RecommendedApi) + "(?:\s|$)")) {
+        $warnings += "[!] Steam Launch Options currently: '$($SteamOpt.LaunchOptions)' -> Recommended for your preset: '$($PresetMeta.RecommendedApi)'."
+    }
+
+    $backupShown = if ($BackupFile) { $BackupFile } else { 'Fresh install (no prior renderer.ini existed)' }
+
+    $report = @"
+CONTROL ULTIMATE EDITION - UNIVERSAL FIX DIAGNOSTIC REPORT
+Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+====================================================================
+GAME INSTALLATION:
+  Path       : $InstallDir
+  Store/Build: $($Build.StoreType) | FileVersion: $($Build.FileVersion) | v1.30+ Pipeline: $($Build.IsV130Plus)
+  Backup File: $backupShown
+
+SYSTEM HARDWARE:
+  CPU        : $($Hw.CpuName) ($($Hw.CpuCores)C / $($Hw.CpuThreads)T) | Hybrid P/E: $($Hw.IsHybridCpu) (P-Core Mask: $($Hw.PCoreMask))
+  RAM        : $($Hw.RamGB) GB
+  Display    : $($Hw.ScreenWidth)x$($Hw.ScreenHeight) @ $($Hw.ScreenHz)Hz | Windows HDR: $($Hw.WindowsHdrOn)
+  Hybrid MUX : $($Hw.IsHybridLaptop)
+GPUs:
+$gpuLines
+
+APPLIED PRESET:
+  Profile    : $($PresetMeta.Name)
+  Summary    : $($PresetMeta.Description)
+  Steam Flag : $($PresetMeta.RecommendedApi)
+
+WINDOWS STABILITY STATUS:
+  Control Flow Guard (DX12): $($Hw.CfgDx12State) (Recommended: False/Disabled)
+  Control Flow Guard (DX11): $($Hw.CfgDx11State) (Recommended: False/Disabled)
+  Windows MPO Disabled     : $($Hw.MpoDisabled) (OverlayTestMode=5 helps prevent 1b8 black screens)
+
+WARNINGS & NEXT ACTIONS:
+$($warnings -join "`r`n")
+
+GPU OVERLAY + LONG SESSION CHECKLIST:
+  1. Single Overlay Rule: Disable Steam Overlay if using NVIDIA Alt+Z or Discord Overlay (prevents CoherentGTCore.dll hook crashes).
+  2. GPU Driver Control Panel -> Control_DX12.exe / Control_DX11.exe:
+     - Max Frame Rate: Cap cleanly (e.g. 60 FPS for cool laptops / recording, or <= monitor Hz).
+     - Anisotropic Filtering: 16x.
+     - Power Management Mode: Prefer Maximum Performance (for Control only; keep laptops on AC).
+  3. Hybrid Laptop Display Mode: Avoid 'Automatic Display Switching' if 1b8 blackouts occur; use 'Optimus' or 'Dedicated GPU Only'.
+  4. NVIDIA Overlay (Alt+Z): Keep 'Desktop Capture' OFF and 'Game Filters / Photo Mode' OFF during long recordings.
+  5. Steam Achievements: 100% SAFE (renderer.ini edits, launch flags, and P-core affinity do not disable achievements).
+====================================================================
+"@
+    [System.IO.File]::WriteAllText($ReportPath, $report, (New-Object System.Text.UTF8Encoding($false)))
+}
+
+function Invoke-Restore {
+    param([string]$InstallDir)
+    Write-Banner "Restore Original Control Settings"
+    $origPkg = Join-Path $BackupRoot 'renderer.ini.original_backup.json'
+    $origGame = if ($InstallDir) { Join-Path $InstallDir '_control_fixes_backups\renderer.ini.original_backup.json' } else { '' }
+    $src = if (Test-Path $origPkg) { $origPkg } elseif ($origGame -and (Test-Path $origGame)) { $origGame } else { $null }
+
+    if ($src -and $InstallDir) {
+        Copy-Item $src (Join-Path $InstallDir 'renderer.ini') -Force
+        Write-Host "[OK] Restored original renderer.ini to $InstallDir" -ForegroundColor Green
+    } else {
+        Write-Host "[!] No original renderer.ini backup found." -ForegroundColor Yellow
+    }
+
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    foreach ($lnk in @('Control (DX12 Optimized).lnk', 'Control (DX11 Optimized).lnk')) {
+        $p = Join-Path $desktop $lnk
+        if (Test-Path $p) { Remove-Item $p -Force; Write-Host "[OK] Removed desktop shortcut: $lnk" -ForegroundColor Green }
+    }
+    Write-Host ""
+    Write-Host "If you also applied Windows CFG / MPO tweaks via script #3, run script #3 and choose Restore." -ForegroundColor Cyan
+}
+
+function Invoke-CleanForPublicShare {
+    Write-Banner "Clean Personal Logs & Backups Before Sharing"
+    Write-Host "This removes only personal generated files inside $PackageFolderName\:" -ForegroundColor Yellow
+    Write-Host "  - backups\ , launchers\ , DIAGNOSTIC_REPORT.txt"
+    Write-Host "(Your active game folder renderer.ini and _control_fixes_backups\ stay untouched.)" -ForegroundColor Gray
+    $ans = Read-Host "`nProceed with cleaning for public ZIP / GitHub sharing? [Y/N]"
+    if ($ans -match '^[Yy]') {
+        if (Test-Path $BackupRoot) { Remove-Item $BackupRoot -Recurse -Force }
+        if (Test-Path $LaunchersDir) { Remove-Item $LaunchersDir -Recurse -Force }
+        if (Test-Path $ReportPath) { Remove-Item $ReportPath -Force }
+        Write-Host "[OK] Cleaned! $PackageFolderName\ is now ready to zip or push publicly." -ForegroundColor Green
+    }
+}
+
+# --- MAIN EXECUTION ---
+$hw = Get-HardwareProfile
+$autoDir = Find-ControlInstallPath -PreferredPath $GamePath
+
+if ($Mode -eq 'Menu') {
+    Write-Banner "Control Ultimate Edition - Universal 1-Click Fix Pack"
+    Write-Host "Runs under YOUR permissions only (asks before editing any folder; Admin UAC only if requested)." -ForegroundColor Gray
+    Write-Host ""
+    Write-Host "  [1] Configure / Fix Control Game Settings (Asks Game Folder First)" -ForegroundColor White
+    Write-Host "  [2] Apply Windows Stability Tweaks Only (CFG Off + Optional MPO Fix - Admin UAC)"
+    Write-Host "  [3] Restore Original Settings (Uninstall)"
+    Write-Host "  [4] Clean Personal Backups/Reports Before Sharing Publicly"
+    Write-Host "  [0] Exit"
+    $topChoice = Read-Host "`nSelect an option [1-4, 0]"
+    switch ($topChoice) {
+        '2' {
+            $adminScript = Join-Path $ScriptRoot 'Apply-WindowsTweaks.ps1'
+            Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$adminScript`""
+            exit 0
+        }
+        '3' {
+            $installDir = Select-ControlInstallPathInteractive -AutoDetectedPath $autoDir
+            Invoke-Restore -InstallDir $installDir
+            if (-not $NoPause) { Read-Host "Press Enter to exit" }
+            exit 0
+        }
+        '4' {
+            Invoke-CleanForPublicShare
+            if (-not $NoPause) { Read-Host "Press Enter to exit" }
+            exit 0
+        }
+        '0' { exit 0 }
+    }
+    $installDir = Select-ControlInstallPathInteractive -AutoDetectedPath $autoDir
+} else {
+    $installDir = $autoDir
+    if (-not $installDir) {
+        Write-Host "Could not auto-detect Control installation folder." -ForegroundColor Yellow
+        $installDir = Select-ControlInstallPathInteractive -AutoDetectedPath $null
+    }
+}
+
+$build = Get-ControlBuildInfo -InstallDir $installDir
+$steamOpt = Get-SteamLaunchOptionStatus
+
+if ($Mode -eq 'Restore') {
+    Invoke-Restore -InstallDir $installDir
+    if (-not $NoPause) { Read-Host "Press Enter to exit" }
+    exit 0
+}
+
+if ($Mode -eq 'Launchers') {
+    New-OptimizedLaunchers -InstallDir $installDir -Hw $hw -DesktopShortcuts:$CreateDesktopShortcuts
+    Write-Host "[OK] Created optimized launchers." -ForegroundColor Green
+    if (-not $NoPause) { Read-Host "Press Enter to exit" }
+    exit 0
+}
+
+$chosenPreset = $Preset
+if ($Mode -eq 'Menu') {
+    $autoName = Get-RecommendedPresetName -Hw $hw
+    $autoMeta = Get-PresetMeta -PresetName $autoName -Hw $hw
+    $isRtxGpu = ($hw.PrimaryGpu -and $hw.PrimaryGpu.IsRtx)
+    $vramVal = if ($hw.PrimaryGpu) { $hw.PrimaryGpu.VramGB } else { 4.0 }
+    $gpuDisplay = if ($hw.PrimaryGpu) { "$($hw.PrimaryGpu.Name) ($($hw.PrimaryGpu.VramGB) GB VRAM)" } else { "Unknown GPU" }
+
+    Write-Banner "Step 2: Hardware Audit & Goal Selection"
+    Write-Host "Game Folder    : $installDir ($($build.StoreType), Build $($build.FileVersion))" -ForegroundColor Gray
+    Write-Host "CPU            : $($hw.CpuName) ($($hw.CpuCores)C/$($hw.CpuThreads)T, Hybrid P/E: $($hw.IsHybridCpu))" -ForegroundColor Gray
+    Write-Host "GPU & VRAM     : $gpuDisplay" -ForegroundColor Gray
+    Write-Host "Display / HDR  : $($hw.ScreenWidth)x$($hw.ScreenHeight) @ $($hw.ScreenHz)Hz | Windows HDR: $($hw.WindowsHdrOn)" -ForegroundColor Gray
+    Write-Host "Recommended    : $($autoMeta.Description)" -ForegroundColor Green
+    Write-Host ""
+    Write-Host "Choose your priority:" -ForegroundColor Cyan
+    Write-Host "  [1] Smooth Playback & Max FPS - Recommended for Laptops / Overlay Recording / Stutter-Free" -ForegroundColor White
+    Write-Host "      (Non-blurry Medium/High Textures + Low Heavy Shaders + RT Off)" -ForegroundColor Gray
+    Write-Host "  [2] Pure DX11 Frame-Pacing Mode (-dx11, Zero DX12 Texture Bug, Best for Non-RTX / Min-Spec)" -ForegroundColor White
+    Write-Host "  [3] Balanced Visuals & Clarity (Medium/High Mixed Settings)" -ForegroundColor White
+    Write-Host "  [4] High / Ultra + Optional Ray Tracing (For 8GB+ GPUs: RTX 3060-5090 / RX 6800+)" -ForegroundColor White
+    Write-Host "  [5] Choose Any Exact Preset Manually" -ForegroundColor White
+    $choice = Read-Host "`nSelect [1-5] (Enter = 1)"
+    if ([string]::IsNullOrWhiteSpace($choice)) { $choice = '1' }
+    switch ($choice) {
+        '1' {
+            if ($isRtxGpu -and $vramVal -ge 4.5) {
+                Write-Host "`nYour RTX GPU supports DLSS (DX12) or native DX11:" -ForegroundColor Cyan
+                Write-Host "  [1] DX12 + DLSS Quality (Recommended: higher FPS headroom, sharper edges, cooler GPU)"
+                Write-Host "  [2] DX11 Native Smoothness (Zero DX12 texture bug, steadiest native frame pacing)"
+                $apiPick = Read-Host "Pick API [1-2] (Enter = 1)"
+                $chosenPreset = if ($apiPick -eq '2') { 'SmoothPerf_DX11' } else { 'SmoothPerf_DX12' }
+            } else {
+                $chosenPreset = if ($vramVal -lt 4.5) { 'MinSpec4GB_DX11' } else { 'SmoothPerf_DX11' }
+            }
+            $CreateDesktopShortcuts = $true
+        }
+        '2' { $chosenPreset = if ($vramVal -lt 4.5) { 'MinSpec4GB_DX11' } else { 'SmoothPerf_DX11' }; $CreateDesktopShortcuts = $true }
+        '3' { $chosenPreset = if ($vramVal -ge 7.5) { 'High8GB_DX12' } elseif ($isRtxGpu) { 'Balanced6GB_DX12' } else { 'VanillaSafe6GB_DX11' }; $CreateDesktopShortcuts = $true }
+        '4' { $chosenPreset = if ($isRtxGpu) { 'HighRT8GB_DX12' } else { 'High8GB_DX12' }; $CreateDesktopShortcuts = $true }
+        '5' {
+            Write-Host "`nAll Presets:" -ForegroundColor Cyan
+            Write-Host "  1) SmoothPerf_DX12     - RTX Smooth Playback (DX12 + DLSS, Medium Textures, Low Shaders)"
+            Write-Host "  2) SmoothPerf_DX11     - Pure Frame-Pacing Smoothness (DX11, Zero Texture Bug)"
+            Write-Host "  3) MinSpec4GB_DX11     - 3-4GB GPUs (GTX 780 / 1050 Ti / 1650)"
+            Write-Host "  4) Balanced6GB_DX12    - 6GB GPUs (RTX 2060 / 3050 6GB) Balanced Clarity"
+            Write-Host "  5) VanillaSafe6GB_DX11 - 6GB Pure DX11 High Textures"
+            Write-Host "  6) High8GB_DX12        - 8GB+ GPUs High Raster (RTX 3060-5090 / RX)"
+            Write-Host "  7) HighRT8GB_DX12      - 8GB+ RTX Opaque Ray Tracing + DLSS Quality"
+            $pSel = Read-Host "Pick preset [1-7]"
+            $chosenPreset = switch ($pSel) {
+                '1' { 'SmoothPerf_DX12' }
+                '2' { 'SmoothPerf_DX11' }
+                '3' { 'MinSpec4GB_DX11' }
+                '4' { 'Balanced6GB_DX12' }
+                '5' { 'VanillaSafe6GB_DX11' }
+                '6' { 'High8GB_DX12' }
+                '7' { 'HighRT8GB_DX12' }
+                default { $autoName }
+            }
+            $CreateDesktopShortcuts = $true
+        }
+        default { $chosenPreset = $autoName; $CreateDesktopShortcuts = $true }
+    }
+} elseif ($chosenPreset -eq 'Auto') {
+    $chosenPreset = Get-RecommendedPresetName -Hw $hw
+}
+
+$meta = Get-PresetMeta -PresetName $chosenPreset -Hw $hw
+$backupFile = Backup-RendererIni -InstallDir $installDir
+$updatedIni = Update-RendererIni -InstallDir $installDir -Updates $meta.Settings
+New-OptimizedLaunchers -InstallDir $installDir -Hw $hw -DesktopShortcuts:$CreateDesktopShortcuts
+Write-DiagnosticReport -Hw $hw -InstallDir $installDir -Build $build -SteamOpt $steamOpt -PresetMeta $meta -BackupFile $backupFile
+
+Write-Banner "Fixes Applied Successfully"
+Write-Host "Preset Applied : $($meta.Description)" -ForegroundColor Green
+Write-Host "Updated Config : $updatedIni" -ForegroundColor White
+if ($backupFile) { Write-Host "Backup Saved   : $backupFile" -ForegroundColor Gray }
+Write-Host "Launchers Ready: $LaunchersDir" -ForegroundColor Gray
+Write-Host "Full Report    : $ReportPath" -ForegroundColor Cyan
+Write-Host ""
+Write-Host "IMPORTANT STEAM SETTING:" -ForegroundColor Yellow
+Write-Host "  In Steam -> Right-click Control -> Properties -> General -> Launch Options," -ForegroundColor Yellow
+Write-Host "  set Launch Options to:   $($meta.RecommendedApi)" -ForegroundColor White
+Write-Host "  (Current Steam Launch Options: '$($steamOpt.LaunchOptions)')" -ForegroundColor Gray
+if ($Mode -eq 'Menu') {
+    $runWin = Read-Host "`nAlso apply Windows DX12 Stutter Fix (CFG Off) & MPO Black-Screen Fix now? (Requires Admin UAC) [Y/N]"
+    if ($runWin -match '^[Yy]') {
+        $adminScript = Join-Path $ScriptRoot 'Apply-WindowsTweaks.ps1'
+        Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$adminScript`" -InstallDir `"$installDir`""
+    }
+}
+if (-not $NoPause) { Read-Host "`nPress Enter to close" }

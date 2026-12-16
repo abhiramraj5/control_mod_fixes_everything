@@ -1,0 +1,179 @@
+================================================================================
+CONTROL & CONTROL ULTIMATE EDITION - WHAT REALLY CAUSES THE ISSUES & WHAT IS FIXED
+================================================================================
+Author: razzprime23
+Pack  : control_mod_fixes_everything (Universal 1-Click Fix Pack)
+
+--------------------------------------------------------------------------------
+PART 1: LAUNCHERS, SHORTCUTS, & WHY GAME BINARIES ARE NEVER MODIFIED
+--------------------------------------------------------------------------------
+1. Stock Game Executables in the Control Folder:
+   - Control.exe      : The .NET launcher UI ("ControlLauncher") that pops up a
+                        DX11 / DX12 selection window unless bypassed via -dx11
+                        or -dx12 launch arguments.
+   - Control_DX11.exe : DirectX 11 binary (internally Game_rmdwin7_f.exe).
+   - Control_DX12.exe : DirectX 12 binary (internally Game_rmdwin10_f.exe).
+
+2. Why control_mod_fixes_everything does NOT overwrite or patch Control_DX11.exe / Control_DX12.exe:
+   - Replacing or hex-editing Remedy's executables breaks Steam/Epic/GOG file
+     verification, triggers antivirus false positives, and breaks across game
+     updates (such as Update v1.30 / Build 0.0.518.2177).
+   - Modifying renderer.ini, Windows Exploit Protection (CFG), DWM MPO state,
+     and process CPU affinity is 100% Steam Achievements safe and completely
+     reversible via "2-Restore Original Settings.bat".
+
+3. How the Optional Optimized Launchers Work (launchers\Launch-Control-Optimized.ps1):
+   - They do NOT create a modified game .exe. They launch your original
+     Control_DX12.exe / Control_DX11.exe (or steam://rungameid/870780 when Steam
+     Launch Options already match).
+   - Steamworks Relaunch Protection: platform_rmdwin10_f.dll imports
+     SteamAPI_RestartAppIfNecessary(870780). If you launch Control_DX11.exe
+     directly while Steam is running with -dx12 in Launch Options, Steamworks
+     would normally close that process and restart via Steam (ignoring DX11
+     and breaking process-affinity tracking). Launch-Control-Optimized.ps1 scopes
+     SteamAppId=870780 and SteamGameId=870780 to the child launch environment
+     only (without dropping stray files in your game folder), keeping Steam
+     Achievements & Cloud Saves working while launching the exact DX API chosen.
+   - Hybrid CPU P-Core Pinning: Queries Win32 GetLogicalProcessorInformationEx
+     to identify Performance Cores (P-cores) vs Efficiency Cores (E-cores) and
+     applies ProcessorAffinity once the game process starts.
+
+--------------------------------------------------------------------------------
+PART 2: WHAT REALLY INTERNALLY CAUSES THE STUTTERING, CRASHES, & VISUAL BUGS
+--------------------------------------------------------------------------------
+1. Windows Control Flow Guard (CFG) Validation Overhead -> DX12 Micro-Stutters
+   - Windows 10/11 enables Control Flow Guard (CFG) system-wide by default to
+     validate indirect function call targets in memory.
+   - Control_DX12.exe issues rapid multi-threaded DX12 command lists, physics
+     callbacks, and particle/destruction jobs across Northlight engine DLLs.
+     CFG's per-call verification stalls worker threads continuously, creating
+     rhythmic frame-time spikes and heavy combat stutters even at high FPS.
+   - Fix: Disabling CFG strictly for Control_DX12.exe and Control_DX11.exe via
+     Windows Exploit Protection removes the validation stalls while keeping CFG
+     enabled for Windows and all other programs.
+
+2. DX12 Texture Streaming Pool Collapse (4-8 GB VRAM) -> Blurry / Muddy Textures
+   - Inside renderer_rmdwin10_f.dll, m_eTextureResolution maps quality tiers
+     (0=Low, 1=Medium, 2=High, 3=Ultra) against internal memory budgets
+     ("Low", "1G", "2G", "4G", "6G").
+   - In DirectX 12, texture pools compete directly against DX12 render targets,
+     G-buffers, Ray Tracing acceleration structures, Windows DWM, and video
+     capture buffers inside strict DXGI VRAM budgets.
+   - When total VRAM allocation approaches capacity on 6 GB (or RT-enabled 8 GB)
+     cards, Northlight's texture streamer fails to promote high-res mipmaps and
+     collapses textures down to blurry base mips for the rest of the session.
+   - Conversely, picking the stock "All Low" preset sets m_eTextureResolution=0,
+     m_eTextureFilteringQuality=0, and m_eLodDetail=0, intentionally locking
+     textures blurry and causing visible geometry pop-in.
+   - Fix: Medium Textures (1) + High Texture Filtering (2) + Medium LOD (1) on
+     6 GB DX12 keeps VRAM comfortably below the collapse threshold while keeping
+     surfaces sharp; High Textures (2) work safely on 6 GB+ DX11 because DX11
+     does not suffer from the same DX12 pool collapse.
+
+3. Windows MPO + m_eAllowHDR=1 on SDR Screens + Fullscreen Mode -> Black Screens
+   - Stock renderer.ini in Control v1.30+ (objectVersion: 22) frequently ships
+     or resets with m_eAllowHDR: 1 even when Windows HDR is OFF, causing SDR
+     gamma/color corruption or black-screen initialization failures.
+   - Binary inspection of renderer_rmdwin10_f.dll confirms exact m_eWindowMode
+     enum values:
+       0 = Window
+       1 = Borderless
+       2 = Fullscreen
+   - Running m_eWindowMode=2 (Fullscreen) alongside Windows Desktop Window
+     Manager Multiplane Overlay (MPO) composition or hybrid laptop Advanced
+     Optimus / MUX display switching can trigger GPU TDR driver timeouts
+     (Windows LiveKernelEvent 1b8 / 141): the screen goes black while audio
+     continues playing.
+   - Fix: Forces m_eWindowMode=1 (Borderless), matches m_eAllowHDR strictly to
+     real Windows HDR hardware state (0 on SDR panels), and offers the official
+     DWM MPO disable tweak (OverlayTestMode=5).
+
+4. Dual Overlay Hook Collision (CoherentGTCore.dll) -> Random CTDs (0xc0000005)
+   - Control renders HUD, menus, and collectibles through Coherent GT
+     (coherentgtcore.dll / coherentuigt.dll).
+   - Stacking multiple DXGI/D3D12 hooking overlays simultaneously (Steam Overlay
+     + NVIDIA Alt+Z Overlay + Discord / RTSS) causes competing Present/swapchain
+     detours, triggering 0xc0000005 access violations in CoherentGTCore.dll or
+     blackouts when opening an overlay.
+   - Fix: Keep only ONE overlay active (e.g., disable Steam Overlay when using
+     NVIDIA Alt+Z or Discord).
+
+5. Intel Hybrid CPU Scheduling (P-Cores vs E-Cores) -> Crashes & Frame Hitches
+   - Northlight engine (rl_rmdwin10_f.dll) was built before Intel 12th/13th/14th
+     Gen and Core Ultra hybrid P+E core topologies existed.
+   - When the Windows thread scheduler migrates engine worker threads onto
+     slower Efficiency (E) cores, cross-core synchronization stalls cause micro-
+     stutters, physics delays, or crashes to desktop.
+   - Fix: Launchers dynamically read CPU efficiency classes via Win32
+     GetLogicalProcessorInformationEx and pin Control strictly to P-cores.
+
+6. High-Refresh VSync Step-Down & Frame Pacing (120 / 144 / 240 Hz Displays)
+   - Default renderer.ini enables m_eVSync: 1 ("One"), which steps frame rate
+     sharply in integer divisors (e.g. 144 -> 72 -> 48 -> 36 FPS) whenever
+     frame time slips past a single refresh interval on non-VRR screens.
+   - Meanwhile, m_bUncapFPS controls Control v1.30+'s internal frame cap
+     (false = tied to display/engine cap; true = completely uncapped, which
+     can push menus/high-end GPUs into thermal throttling or 300+ FPS
+     Northlight physics anomalies if not capped externally).
+   - Fix: Sets m_eVSync=0 in renderer.ini and recommends a clean GPU driver
+     frame cap (e.g. 60 FPS for cool laptops/recording or <= monitor Hz).
+
+7. TAA / Film Grain / Motion Blur / DLSS Model Trade-offs -> Ghosting & Trailing
+   - Default config enables m_bFilmGrain=true and m_bDepthOfField=true, adding
+     shimmer and ghosting trails behind Jesse and particle effects under TAA.
+   - Control v1.30+ ships nvngx_dlss.dll (v310.2.1.0), supporting both:
+       m_bDLSSLegacyModel = true  (CNN model: lower Tensor Core overhead, cleaner
+                                   volumetrics/reflections on RTX 20/30 & 6 GB)
+       m_bDLSSLegacyModel = false (DLSS 4 Transformer model: crisper geometry
+                                   on RTX 40/50 8 GB+ GPUs with FP8 Tensor)
+   - Enabling DLSS Super Resolution (m_eDLSSQuality=1) on RTX cards at ~66.7%
+     scale (e.g. 1280x720 -> 1920x1080) cuts pixel shading load by ~44%,
+     yielding cleaner anti-aliasing than DX11 TAA plus cooler temperatures.
+
+8. DX11 Screen Space Reflections (SSR) Glitch & Native Raster Trade-offs
+   - On DX11 (Control_DX11.exe), m_eSSRQuality >= 1 can produce noisy mirror
+     grain and occasional screen-space corruption/blackout artifacts on certain
+     drivers, while keeping SSR Off (0) + High Textures (2) makes DX11 ~5-10%
+     faster in pure raster with zero DX12 texture-pool bug.
+
+9. Why Legacy tweakables.xml ("4096 MB") & Old ASI Loaders Cause New Problems
+   - Legacy tweakables.xml packs lock Target texture pool size MB = 4096 and
+     Min Pool Size MB = 2048 while tripling LOD distances (3.0x). On 4-6 GB
+     GPUs that starves framebuffers, shadows, and NVENC/VCE capture memory,
+     causing worse stutters, crashes, and heat.
+   - Control v1.30 (Build 0.0.518.2177) recompiled binaries and shaders,
+     rendering older xinput1_4.dll plugin loaders incompatible.
+
+--------------------------------------------------------------------------------
+PART 3: WHAT control_mod_fixes_everything ACTUALLY FIXES (FOREGROUND & BACKGROUND)
+--------------------------------------------------------------------------------
+- Universal Hardware & Display Audit (100% Read-Only Detection):
+    * Reads true 64-bit GPU VRAM from Windows display class registry + nvidia-smi
+      (no 4 GB 32-bit WMI cap); accurately distinguishes discrete GPUs (NVIDIA,
+      AMD RX/R9/R7/HD, Intel Arc A/B) from integrated iGPUs.
+    * Queries EnumDisplaySettingsW + Win32_VideoController so Windows 125%/150%
+      DPI scaling never corrupts the detected native screen resolution.
+    * Checks Windows HDR MonitorDataStore state, hybrid MUX presence, Intel
+      hybrid P/E core mask, Steam LaunchOptions, and CFG/MPO status.
+- Safe Schema-Complete renderer.ini Patching (Normalizes Control JSON Format):
+    * Creates permanent original backups in backups\ and <GameFolder>\_control_fixes_backups\.
+    * Seeds all 49 Control v1.30+ keys cleanly in single-tab UTF-8 JSON.
+    * Applies hardware-matched presets: SmoothPerf_DX12, SmoothPerf_DX11,
+      MinSpec4GB_DX11, Balanced6GB_DX12, VanillaSafe6GB_DX11, High8GB_DX12,
+      and HighRT8GB_DX12.
+    * Disables VSync, Film Grain, Vignette, Depth of Field, Motion Blur, and MSAA;
+      enables m_bSkipIntroVideos=true; matches m_eAllowHDR strictly to Windows HDR.
+- Windows Stability Tweaks (Script #3, Admin UAC Only When Requested):
+    * Disables Control Flow Guard (CFG) per-executable ONLY for Control_DX12.exe
+      and Control_DX11.exe.
+    * Optionally disables Windows MPO (HKLM\...\Dwm\OverlayTestMode = 5).
+- Portable P-Core Affinity Launchers:
+    * Generates machine-local launchers\ & optional Desktop shortcuts dynamically
+      at install time (never shipped pre-baked with someone else's PC paths).
+- 1-Click Full Uninstall & Public-Share Cleaner:
+    * 2-Restore Original Settings.bat restores original renderer.ini, removes
+      shortcuts, and optionally reverts CFG & MPO registry keys.
+    * Menu Option [4] deletes backups\, launchers\, and DIAGNOSTIC_REPORT.txt
+      (and .gitignore blocks them automatically) so the folder stays clean for
+      Nexus Mods & GitHub publishing.
+================================================================================
