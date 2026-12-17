@@ -18,9 +18,11 @@ Engineered to resolve **black screens (`LiveKernelEvent 1b8`)**, **blurry/muddy 
    * **Preset Selection:** Pick **`[1] Smooth Playback & Max FPS`** (recommended for laptops, overlay recording, and stutter-free gameplay) or choose Pure DX11, Balanced, High/RT, or any exact preset manually.
    * **Automatic Backups:** Saves a permanent backup of your original `renderer.ini` in `backups\` and `<GameFolder>\_control_fixes_backups\` before making any changes.
    * **P-Core Affinity Launchers:** Generates clean launchers (`launchers\` + optional Desktop shortcuts) that automatically pin Intel hybrid CPUs to Performance cores.
-3. **Recommended for DX12 & Display Stability:** Double-click **`3-Apply Windows Stability Tweaks (Admin).bat`** to:
+3. **Recommended for DX12 & 1+ Hour Session Stability:** Double-click **`3-Apply Windows Stability Tweaks (Admin).bat`** to cleanly & reversibly apply:
    * Disable **Control Flow Guard (CFG)** strictly for `Control_DX12.exe` and `Control_DX11.exe` (does *not* weaken OS-wide CFG).
    * Optionally disable **Windows Multiplane Overlay (MPO)** (`OverlayTestMode = 5`) to eliminate `LiveKernelEvent 1b8` display blackouts on affected Windows 10/11 setups.
+   * Optionally enable **10-Second GPU TDR Timeout Guard** (`TdrDelay = 10`, `TdrDdiDelay = 10`) to prevent `0x887A0006` (`DXGI_ERROR_DEVICE_HUNG`) crashes during heavy late-game encounters (*Anchor*, *Former*, *Mold-1*, *Ashtray Maze*) or long capture sessions.
+   * Optionally disable **Xbox Game Bar / GameDVR Capture** & exclude the Control folder from **Windows Defender** real-time scans (plus detect active **Nahimic Audio injector** hooks) to eliminate `CoherentGTCore.dll` (`0xc0000005`) overlay crashes and `.rmdp` streaming stalls.
 4. **In Steam / Launcher:** Right-click *Control Ultimate Edition* → **Properties → General → Launch Options**, and enter **`-dx12`** (or **`-dx11`** for min-spec / non-RTX / DX11 fallback) as printed by the toolkit.
 
 To undo all changes completely at any time, double-click **`2-Restore Original Settings.bat`**.
@@ -36,7 +38,7 @@ To undo all changes completely at any time, double-click **`2-Restore Original S
 | **Black screen while audio keeps playing** | Fullscreen mode (`m_eWindowMode: 2`) + `m_eAllowHDR: 1` forced on SDR screens + Windows **MPO** composition / hybrid laptop display switching (`LiveKernelEvent 1b8`) + dual overlay hooks (`CoherentGTCore.dll`). | Switches to **Borderless (`1`)**, matches **`m_eAllowHDR`** strictly to Windows HDR state (`0` on SDR), provides **MPO fix (`OverlayTestMode=5`)**, and guides single-overlay isolation. |
 | **Blurry / muddy textures on Low or DX12** | Stock Low preset zeroes `m_eTextureResolution`, `m_eLodDetail`, and `m_eTextureFilteringQuality`. Meanwhile, **DX12** on 4–6 GB VRAM collapses its texture streaming pool if pushed to High/Ultra. | Uses balanced presets instead of broken `0`s: **Medium (`1`) Textures + 16x-tier filtering (`2`) on 6 GB DX12** (prevents VRAM pool collapse) or **High (`2`) on DX11**. |
 | **Ghosting, bright/dark silhouette aura, hair fizzle & foggy edge halos** | `m_eVolumeLightQuality: 0` (coarse 3D fog grid) + `m_ePostProcessQuality: 0` (low-res edge filtering) + `720p` CNN disocclusion trails, **OR** sub-1440p Transformer hair-dither fizzle (`m_bDLSSLegacyModel: false` at `<1440p`), **OR** NVIDIA App Global **DLSS Override (`Latest` / Preset M)** oversharpening ringing + Film Grain / Motion Blur. | Uses **Medium Volumetrics (`1`)** + **High Post-Processing (`1`)** + **Ultra LOD (`2`)** + **High Shadow Filtering (`1`)**; auto-selects **83.3% (`1600x900` at 1080p) CNN (`m_bDLSSLegacyModel: true`)** at 1080p (zero hair fizzle) and native **Transformer (`false`)** at 1440p/4K (`>=7.5 GB`); disables Grain/Blur/DoF and checks NVIDIA DLSS Override. |
-| **DX12 micro-stutters & combat hitches** | Windows **Control Flow Guard (CFG)** validation overhead on `Control_DX12.exe` + 120–240 Hz VSync step-down drops (`144 → 72 → 48 FPS`). | Disables **CFG** *strictly* for `Control_DX12.exe` & `Control_DX11.exe`; disables in-game VSync (`m_eVSync: 0`) so you can cap cleanly in your GPU driver. |
+| **DX12 micro-stutters, long-session `0x887A0006` & combat hitches** | Windows **Control Flow Guard (CFG)** validation overhead + default **2s TDR GPU timeout** during heavy physics/capture + Windows Defender real-time `.rmdp` scans + 120–240 Hz VSync step-down drops. | Disables **CFG** *strictly* for `Control_DX12.exe` / `Control_DX11.exe`, sets reversible **10s TDR Guard (`TdrDelay=10`)**, adds optional **Defender folder exclusion**, disables `GameDVR` / detects **Nahimic**, and disables in-game VSync (`m_eVSync: 0`). |
 | **Random crashes on Intel Hybrid CPUs** | Northlight engine (`rl_rmdwin10_f.dll`) thread scheduling conflicts when Windows moves threads onto Efficiency (E) cores. | Included launchers query Win32 CPU topology dynamically and apply **P-Core-only Processor Affinity** automatically on launch. |
 
 ---
@@ -75,14 +77,13 @@ To undo all changes completely at any time, double-click **`2-Restore Original S
 
 ## Overlay & Long-Session Stability Checklist
 
-1. **Single Overlay Rule:** Never stack **Steam Overlay + NVIDIA Overlay (`Alt+Z`) + Discord/RTSS** at the same time; competing hooks can crash `CoherentGTCore.dll` (`0xc0000005`). Disable Steam Overlay if using GPU recording overlays.
+1. **Single Overlay & Injector Rule:** Keep **Xbox Game Bar (`GameDVR`) OFF** (handled by Script #3), disable **Steam Overlay** when using **NVIDIA Alt+Z** / Discord, close **RTSS / Wallpaper Engine**, and monitor/pause **NahimicService** if multi-hour `CoherentGTCore.dll` (`0xc0000005`) crashes occur.
 2. **Borderless (`1`) + Accurate HDR (`m_eAllowHDR`):** Already set by this pack so toggling overlays does not trigger display mode resets.
 3. **GPU Driver Settings (`Control_DX12.exe` / `Control_DX11.exe`):**
    * **Max Frame Rate:** Cap cleanly (e.g., `60 FPS` for cool laptop temps / video recording headroom, or `<= monitor Hz`).
-   * **Anisotropic Filtering:** `16x`.
-   * **Power Management Mode:** *Prefer Maximum Performance* (per-game profile; keep laptops plugged into AC).
-4. **Hybrid Laptops:** If `LiveKernelEvent 1b8` blackouts occur during **Automatic Display Switching**, switch display mode in your GPU driver/MUX to **Optimus** or **Dedicated GPU Only** and apply the Windows MPO fix (`OverlayTestMode = 5`).
-5. **AMD / Intel Arc / Audio / Cutscene Jaw FAQ:** Check Windows **HAGS (`HwSchMode`)** for AMD timeouts, enable **ReBAR** for Intel Arc, switch audio to **48 kHz** for crackle, and note that stiff dialogue jaws come from baked `ep100-000-generic.bin` `*_regression.binanimclip` animation assets rather than graphics config bugs (detailed in [`what really cause of this and what are fixed.txt`](what%20really%20cause%20of%20this%20and%20what%20are%20fixed.txt)).
+   * **Anisotropic Filtering & Shader Cache:** `16x` AF; Global **Shader Cache Size = `10 GB` or `Unlimited`** so sector transitions never evict shaders; *Prefer Maximum Performance* (per-game profile; keep laptops plugged into AC).
+4. **Hybrid Laptops & Defender/TDR Guard:** Run **`3-Apply Windows Stability Tweaks (Admin).bat`** for **10s TDR Guard** + **Defender Control Folder Exclusion** + **MPO Fix (`OverlayTestMode = 5`)**, and avoid **Automatic Display Switching** (`Optimus` or `Dedicated GPU Only` instead).
+5. **AMD / Intel Arc / Audio / Cutscene Jaw & Progression FAQ:** Check Windows **HAGS (`HwSchMode`)** for AMD timeouts, enable **ReBAR** for Intel Arc, switch audio to **48 kHz** for crackle, cap high-polling mice (`<= 1000 Hz`), back up save files (`userdata\<id>\870780\remote` or `Saved Games\Remedy\Control`) before starting a New Game to avoid sector-carryover softlocks, and read [`what really cause of this and what are fixed.txt`](what%20really%20cause%20of%20this%20and%20what%20are%20fixed.txt) for dialogue jaw (`ep100-000-generic.bin`) details.
 
 ---
 

@@ -1,27 +1,41 @@
 <#
 .SYNOPSIS
-    Applies or restores Windows-level stability fixes for Control & Control Ultimate Edition.
+    Applies or restores Windows-level long-session stability fixes for Control & Control Ultimate Edition.
 .DESCRIPTION
     Author: razzprime23
     1. Disables Control Flow Guard (CFG) per-executable ONLY for Control_DX12.exe and Control_DX11.exe
        (community / PCGamingWiki fix for DX12 stutters without weakening system-wide CFG).
     2. Optionally disables Windows Multiplane Overlay (MPO) via HKLM\...\Dwm\OverlayTestMode=5
        (prevents LiveKernelEvent 1b8 / overlay black screens on affected Windows 10/11 displays).
+    3. Optionally sets GPU TDR Timeout Guard (TdrDelay=10, TdrDdiDelay=10) to prevent 0x887A0006
+       DXGI_ERROR_DEVICE_HUNG resets during heavy boss scenes (Anchor/Former/Ashtray Maze) or capture.
+    4. Optionally disables Xbox Game Bar / GameDVR background hooks to avoid CoherentGTCore.dll
+       0xc0000005 triple-overlay collisions alongside NVIDIA / Steam / Discord overlays.
+    5. Optionally adds a reversible Windows Defender exclusion for the Control folder to prevent
+       real-time scanning stalls while streaming .rmdp archives across sector transitions.
+    6. Detects active Nahimic Audio injector services (which can crash DX12 long sessions) and offers
+       optional reversible pausing while keeping Realtek speakers functional.
 #>
 [CmdletBinding()]
 param(
     [string]$InstallDir = '',
+    [string]$UserSid = '',
     [switch]$Restore,
     [switch]$AutoApplyAll,
     [switch]$NoPause
 )
 
 $ErrorActionPreference = 'Stop'
+if (-not $UserSid) {
+    try { $UserSid = ([Security.Principal.WindowsIdentity]::GetCurrent()).User.Value } catch {}
+}
+
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 if (-not $isAdmin) {
-    Write-Host "[!] Administrator privileges are required for Windows CFG / DWM Registry tweaks." -ForegroundColor Yellow
+    Write-Host "[!] Administrator privileges are required for Windows CFG / DWM / TDR / Defender tweaks." -ForegroundColor Yellow
     $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$($MyInvocation.MyCommand.Path)`""
     if ($InstallDir) { $argList += " -InstallDir `"$InstallDir`"" }
+    if ($UserSid) { $argList += " -UserSid `"$UserSid`"" }
     if ($Restore) { $argList += " -Restore" }
     if ($AutoApplyAll) { $argList += " -AutoApplyAll" }
     if ($NoPause) { $argList += " -NoPause" }
@@ -29,11 +43,91 @@ if (-not $isAdmin) {
     exit 0
 }
 
-$dwmPath = "HKLM:\SOFTWARE\Microsoft\Windows\Dwm"
+$dwmPath = 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm'
+$gfxPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'
+$backupPath = 'HKLM:\SOFTWARE\ControlFixToolkit\Backup'
 $hasProcMitigation = ($null -ne (Get-Command Set-ProcessMitigation -ErrorAction SilentlyContinue))
 
+function Get-UserHiveRoot {
+    param([string]$Sid)
+    if ($Sid -and (Test-Path ("Registry::HKEY_USERS\" + $Sid))) {
+        return ("Registry::HKEY_USERS\" + $Sid)
+    }
+    return 'HKCU:'
+}
+
+function Find-ControlInstallDirFallback {
+    param([string]$Preferred, [string]$UserRoot)
+    if ($Preferred -and ((Test-Path (Join-Path $Preferred 'Control_DX12.exe')) -or (Test-Path (Join-Path $Preferred 'Control_DX11.exe')))) {
+        return $Preferred
+    }
+    $cands = New-Object System.Collections.Generic.List[string]
+    try {
+        $sp = (Get-ItemProperty (Join-Path $UserRoot 'Software\Valve\Steam') -ErrorAction SilentlyContinue).SteamPath
+        if ($sp) {
+            $sp = $sp -replace '/', '\'
+            $cands.Add((Join-Path $sp 'steamapps\common\Control'))
+            foreach ($v in @((Join-Path $sp 'steamapps\libraryfolders.vdf'), (Join-Path $sp 'config\libraryfolders.vdf'))) {
+                if (Test-Path $v) {
+                    foreach ($line in (Get-Content $v -ErrorAction SilentlyContinue)) {
+                        if ($line -match '"path"\s+"([^"]+)"') {
+                            $cands.Add((Join-Path ($Matches[1] -replace '\\\\', '\') 'steamapps\common\Control'))
+                        }
+                    }
+                }
+            }
+        }
+    } catch {}
+    foreach ($d in (Get-PSDrive -PSProvider FileSystem | Select-Object -ExpandProperty Root)) {
+        $cands.Add((Join-Path $d 'Program Files (x86)\Steam\steamapps\common\Control'))
+        $cands.Add((Join-Path $d 'SteamLibrary\steamapps\common\Control'))
+        $cands.Add((Join-Path $d 'Program Files\Epic Games\Control'))
+        $cands.Add((Join-Path $d 'GOG Games\Control'))
+    }
+    foreach ($c in ($cands | Select-Object -Unique)) {
+        if ((Test-Path (Join-Path $c 'Control_DX12.exe')) -or (Test-Path (Join-Path $c 'Control_DX11.exe'))) {
+            return $c
+        }
+    }
+    return ''
+}
+
+function Save-OriginalRegValue {
+    param([string]$BackupName, [string]$SourcePath, [string]$SourceValueName)
+    if (-not (Test-Path $backupPath)) { New-Item -Path $backupPath -Force | Out-Null }
+    $existing = Get-ItemProperty $backupPath -Name $BackupName -ErrorAction SilentlyContinue
+    if ($null -ne $existing) { return }
+    $val = $null
+    try { $val = (Get-ItemProperty $SourcePath -Name $SourceValueName -ErrorAction Stop).$SourceValueName } catch {}
+    $stored = if ($null -eq $val) { '__ABSENT__' } else { [string]$val }
+    New-ItemProperty -Path $backupPath -Name $BackupName -Value $stored -PropertyType String -Force | Out-Null
+}
+
+function Restore-OriginalRegDword {
+    param([string]$BackupName, [string]$TargetPath, [string]$TargetValueName, [string]$DisplayLabel)
+    if (-not (Test-Path $backupPath)) { return }
+    $b = $null
+    try { $b = (Get-ItemProperty $backupPath -Name $BackupName -ErrorAction Stop).$BackupName } catch { return }
+    if ($b -eq '__ABSENT__') {
+        Remove-ItemProperty -Path $TargetPath -Name $TargetValueName -ErrorAction SilentlyContinue
+        Write-Host "[OK] Removed $DisplayLabel (restored default absent state)." -ForegroundColor Green
+    } else {
+        [int]$num = 0
+        if ([int]::TryParse($b, [ref]$num)) {
+            if (-not (Test-Path $TargetPath)) { New-Item -Path $TargetPath -Force | Out-Null }
+            New-ItemProperty -Path $TargetPath -Name $TargetValueName -Value $num -PropertyType DWord -Force | Out-Null
+            Write-Host "[OK] Restored $DisplayLabel = $num." -ForegroundColor Green
+        }
+    }
+}
+
+$userRoot = Get-UserHiveRoot -Sid $UserSid
+$gameConfigStore = Join-Path $userRoot 'System\GameConfigStore'
+$gameDvrKey = Join-Path $userRoot 'Software\Microsoft\Windows\CurrentVersion\GameDVR'
+$InstallDir = Find-ControlInstallDirFallback -Preferred $InstallDir -UserRoot $userRoot
+
 if ($Restore) {
-    Write-Host "Restoring Windows Exploit Protection & MPO defaults..." -ForegroundColor Cyan
+    Write-Host "Restoring Windows Exploit Protection, MPO, TDR, GameDVR & Defender defaults..." -ForegroundColor Cyan
     if ($hasProcMitigation) {
         foreach ($exe in @('Control_DX12.exe', 'Control_DX11.exe')) {
             try {
@@ -46,19 +140,50 @@ if ($Restore) {
     } else {
         Write-Host "[!] Set-ProcessMitigation cmdlet unavailable on this Windows build; skipping CFG reset." -ForegroundColor Yellow
     }
+
     if (Test-Path $dwmPath) {
         Remove-ItemProperty -Path $dwmPath -Name OverlayTestMode -ErrorAction SilentlyContinue
         Write-Host "[OK] Removed OverlayTestMode (Windows MPO restored to default; reboot to apply)." -ForegroundColor Green
+    }
+
+    Restore-OriginalRegDword -BackupName 'TdrDelay' -TargetPath $gfxPath -TargetValueName 'TdrDelay' -DisplayLabel 'GraphicsDrivers\TdrDelay'
+    Restore-OriginalRegDword -BackupName 'TdrDdiDelay' -TargetPath $gfxPath -TargetValueName 'TdrDdiDelay' -DisplayLabel 'GraphicsDrivers\TdrDdiDelay'
+    Restore-OriginalRegDword -BackupName 'GameDVR_Enabled' -TargetPath $gameConfigStore -TargetValueName 'GameDVR_Enabled' -DisplayLabel 'GameConfigStore\GameDVR_Enabled'
+    Restore-OriginalRegDword -BackupName 'AppCaptureEnabled' -TargetPath $gameDvrKey -TargetValueName 'AppCaptureEnabled' -DisplayLabel 'GameDVR\AppCaptureEnabled'
+
+    if (Test-Path $backupPath) {
+        $defPath = $null
+        try { $defPath = (Get-ItemProperty $backupPath -Name 'DefenderExcludedPath' -ErrorAction Stop).DefenderExcludedPath } catch {}
+        if ($defPath -and (Get-Command Remove-MpPreference -ErrorAction SilentlyContinue)) {
+            try {
+                Remove-MpPreference -ExclusionPath $defPath -ErrorAction Stop
+                Write-Host "[OK] Removed Windows Defender exclusion: $defPath" -ForegroundColor Green
+            } catch {
+                Write-Host "[!] Could not remove Defender exclusion: $($_.Exception.Message)" -ForegroundColor Yellow
+            }
+        }
+        $nahStart = $null
+        try { $nahStart = (Get-ItemProperty $backupPath -Name 'NahimicServiceStart' -ErrorAction Stop).NahimicServiceStart } catch {}
+        if ($nahStart) {
+            try {
+                Set-Service -Name 'NahimicService' -StartupType $nahStart -ErrorAction Stop
+                if ($nahStart -eq 'Automatic') { Start-Service -Name 'NahimicService' -ErrorAction SilentlyContinue }
+                Write-Host "[OK] Restored NahimicService startup type to $nahStart." -ForegroundColor Green
+            } catch {
+                Write-Host "[!] Could not restore NahimicService: $($_.Exception.Message)" -ForegroundColor Yellow
+            }
+        }
+        Remove-Item -Path $backupPath -Recurse -Force -ErrorAction SilentlyContinue
     }
     if (-not $NoPause) { Read-Host "Press Enter to close" }
     exit 0
 }
 
 Write-Host "==================================================================" -ForegroundColor Cyan
-Write-Host "  Control - Windows Stability Tweaks (Admin)" -ForegroundColor White
+Write-Host "  Control - Windows Long-Session Stability Tweaks (Admin)" -ForegroundColor White
 Write-Host "==================================================================" -ForegroundColor Cyan
 
-# 1. Disable CFG only for Control executables
+# 1. Disable CFG strictly for Control executables
 if ($hasProcMitigation) {
     foreach ($exe in @('Control_DX12.exe', 'Control_DX11.exe')) {
         try {
@@ -69,29 +194,136 @@ if ($hasProcMitigation) {
         }
     }
 } else {
-    Write-Host "[!] Windows Defender Exploit Protection cmdlet (Set-ProcessMitigation) is not available." -ForegroundColor Yellow
-    Write-Host "    You can still disable CFG manually via Windows Security -> Exploit Protection." -ForegroundColor Gray
+    Write-Host "[!] Set-ProcessMitigation unavailable; disable CFG manually in Windows Security -> Exploit Protection." -ForegroundColor Yellow
 }
 
 # 2. Optional Windows MPO disable (OverlayTestMode = 5)
 $applyMpo = $AutoApplyAll
 if (-not $AutoApplyAll) {
     Write-Host ""
-    Write-Host "Windows Multiplane Overlay (MPO) fix (OverlayTestMode = 5):" -ForegroundColor Yellow
-    Write-Host "  Recommended if you get sudden black screens (LiveKernelEvent 1b8) with"
-    Write-Host "  GPU Overlays (NVIDIA Alt+Z / AMD / Discord) or hybrid laptop display switching."
-    $ans = Read-Host "Apply Windows MPO fix (requires reboot to take effect)? [Y/N]"
+    Write-Host "[Step 2] Windows Multiplane Overlay (MPO) fix (OverlayTestMode = 5):" -ForegroundColor Yellow
+    Write-Host "  Prevents sudden black screens (LiveKernelEvent 1b8) with GPU Overlays or hybrid laptops."
+    $ans = Read-Host "  Apply Windows MPO fix (reboot recommended)? [Y/N]"
     $applyMpo = ($ans -match '^[Yy]')
 }
-
 if ($applyMpo) {
     if (-not (Test-Path $dwmPath)) { New-Item -Path $dwmPath -Force | Out-Null }
     New-ItemProperty -Path $dwmPath -Name OverlayTestMode -Value 5 -PropertyType DWord -Force | Out-Null
-    Write-Host "[OK] Set HKLM:\SOFTWARE\Microsoft\Windows\Dwm\OverlayTestMode = 5 (reboot once to activate)." -ForegroundColor Green
+    Write-Host "[OK] Set HKLM:\SOFTWARE\Microsoft\Windows\Dwm\OverlayTestMode = 5." -ForegroundColor Green
 } else {
     Write-Host "[Skipped] Windows MPO left at default." -ForegroundColor Gray
 }
 
+# 3. Optional GPU TDR Timeout Guard (TdrDelay=10, TdrDdiDelay=10)
+$applyTdr = $AutoApplyAll
+if (-not $AutoApplyAll) {
+    Write-Host ""
+    Write-Host "[Step 3] Long-Session GPU Timeout Guard (TdrDelay = 10s, TdrDdiDelay = 10s):" -ForegroundColor Yellow
+    Write-Host "  Prevents Windows' 2s GPU timeout (0x887A0006 DXGI_ERROR_DEVICE_HUNG / black screen) during"
+    Write-Host "  heavy boss scenes (Anchor, Mold-1, Former, Ashtray Maze) or NVIDIA Alt+Z recording."
+    $ansTdr = Read-Host "  Apply 10s TDR timeout guard? [Y/N]"
+    $applyTdr = ($ansTdr -match '^[Yy]')
+}
+if ($applyTdr) {
+    if (-not (Test-Path $gfxPath)) { New-Item -Path $gfxPath -Force | Out-Null }
+    Save-OriginalRegValue -BackupName 'TdrDelay' -SourcePath $gfxPath -SourceValueName 'TdrDelay'
+    Save-OriginalRegValue -BackupName 'TdrDdiDelay' -SourcePath $gfxPath -SourceValueName 'TdrDdiDelay'
+    $curTdr = (Get-ItemProperty $gfxPath -Name 'TdrDelay' -ErrorAction SilentlyContinue).TdrDelay
+    if ($null -eq $curTdr -or [int]$curTdr -lt 10) {
+        New-ItemProperty -Path $gfxPath -Name TdrDelay -Value 10 -PropertyType DWord -Force | Out-Null
+    }
+    $curDdi = (Get-ItemProperty $gfxPath -Name 'TdrDdiDelay' -ErrorAction SilentlyContinue).TdrDdiDelay
+    if ($null -eq $curDdi -or [int]$curDdi -lt 10) {
+        New-ItemProperty -Path $gfxPath -Name TdrDdiDelay -Value 10 -PropertyType DWord -Force | Out-Null
+    }
+    Write-Host "[OK] Enabled 10-second GPU TDR Guard (reverts cleanly on Restore; reboot to apply)." -ForegroundColor Green
+} else {
+    Write-Host "[Skipped] GPU TDR Delay left at Windows default." -ForegroundColor Gray
+}
+
+# 4. Optional Xbox Game Bar / GameDVR Capture Disable (prevents CoherentGTCore.dll 0xc0000005 triple-overlay CTDs)
+$applyDvr = $AutoApplyAll
+if (-not $AutoApplyAll) {
+    Write-Host ""
+    Write-Host "[Step 4] Disable Xbox Game Bar / GameDVR Background Overlay Hooks:" -ForegroundColor Yellow
+    Write-Host "  Stops silent GameDVR swapchain hooks from colliding with NVIDIA/Steam/Discord overlays"
+    Write-Host "  and triggering CoherentGTCore.dll (0xc0000005) crashes in multi-hour sessions."
+    $ansDvr = Read-Host "  Disable Xbox Game Bar / GameDVR capture hooks? [Y/N]"
+    $applyDvr = ($ansDvr -match '^[Yy]')
+}
+if ($applyDvr) {
+    Save-OriginalRegValue -BackupName 'GameDVR_Enabled' -SourcePath $gameConfigStore -SourceValueName 'GameDVR_Enabled'
+    Save-OriginalRegValue -BackupName 'AppCaptureEnabled' -SourcePath $gameDvrKey -SourceValueName 'AppCaptureEnabled'
+    if (-not (Test-Path $gameConfigStore)) { New-Item -Path $gameConfigStore -Force | Out-Null }
+    if (-not (Test-Path $gameDvrKey)) { New-Item -Path $gameDvrKey -Force | Out-Null }
+    New-ItemProperty -Path $gameConfigStore -Name GameDVR_Enabled -Value 0 -PropertyType DWord -Force | Out-Null
+    New-ItemProperty -Path $gameDvrKey -Name AppCaptureEnabled -Value 0 -PropertyType DWord -Force | Out-Null
+    Write-Host "[OK] Disabled GameDVR / AppCapture background hooks (reverts cleanly on Restore)." -ForegroundColor Green
+} else {
+    Write-Host "[Skipped] Xbox Game Bar / GameDVR left unchanged." -ForegroundColor Gray
+}
+
+# 5. Optional Windows Defender Exclusion for Control Install Folder
+if ($InstallDir -and (Get-Command Add-MpPreference -ErrorAction SilentlyContinue)) {
+    $applyDef = $AutoApplyAll
+    if (-not $AutoApplyAll) {
+        Write-Host ""
+        Write-Host "[Step 5] Windows Defender Streaming Stall Guard:" -ForegroundColor Yellow
+        Write-Host "  Adds ONLY '$InstallDir' to Windows Defender exclusions so real-time AV scans"
+        Write-Host "  do not stall massive 40+ GB .rmdp sector archives during transitions."
+        $ansDef = Read-Host "  Add Control folder exclusion? [Y/N]"
+        $applyDef = ($ansDef -match '^[Yy]')
+    }
+    if ($applyDef) {
+        try {
+            $already = $false
+            try {
+                $mp = Get-MpPreference -ErrorAction Stop
+                if ($mp.ExclusionPath -and ($mp.ExclusionPath -contains $InstallDir)) { $already = $true }
+            } catch {}
+            if (-not $already) {
+                Add-MpPreference -ExclusionPath $InstallDir -ErrorAction Stop
+                if (-not (Test-Path $backupPath)) { New-Item -Path $backupPath -Force | Out-Null }
+                $hasDef = Get-ItemProperty $backupPath -Name 'DefenderExcludedPath' -ErrorAction SilentlyContinue
+                if ($null -eq $hasDef) {
+                    New-ItemProperty -Path $backupPath -Name DefenderExcludedPath -Value $InstallDir -PropertyType String -Force | Out-Null
+                }
+            }
+            Write-Host "[OK] Windows Defender exclusion active for Control folder." -ForegroundColor Green
+        } catch {
+            Write-Host "[!] Could not add Defender exclusion: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "[Skipped] Windows Defender exclusions left unchanged." -ForegroundColor Gray
+    }
+}
+
+# 6. Optional Interactive Check for Nahimic Audio Injector Service (known DX12 crash/memory leak risk)
+$nahSvc = Get-Service -Name 'NahimicService' -ErrorAction SilentlyContinue
+if ($nahSvc -and $nahSvc.Status -eq 'Running' -and (-not $AutoApplyAll)) {
+    Write-Host ""
+    Write-Host "[Step 6] Nahimic Audio Injector Detected (NahimicService is Running):" -ForegroundColor Yellow
+    Write-Host "  Nahimic/A-Volute audio injectors hook DX12 processes and can trigger delayed crashes"
+    Write-Host "  in multi-hour Control sessions. Standard Realtek speakers continue working if paused."
+    $ansNah = Read-Host "  Temporarily stop & set NahimicService to Manual (reversible on Restore)? [Y/N]"
+    if ($ansNah -match '^[Yy]') {
+        try {
+            if (-not (Test-Path $backupPath)) { New-Item -Path $backupPath -Force | Out-Null }
+            $hasNah = Get-ItemProperty $backupPath -Name 'NahimicServiceStart' -ErrorAction SilentlyContinue
+            if ($null -eq $hasNah) {
+                New-ItemProperty -Path $backupPath -Name NahimicServiceStart -Value ([string]$nahSvc.StartType) -PropertyType String -Force | Out-Null
+            }
+            Stop-Service -Name 'NahimicService' -Force -ErrorAction SilentlyContinue
+            Set-Service -Name 'NahimicService' -StartupType Manual -ErrorAction Stop
+            Write-Host "[OK] Paused NahimicService & set to Manual (restores cleanly on Restore)." -ForegroundColor Green
+        } catch {
+            Write-Host "[!] Could not modify NahimicService: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "[Skipped] NahimicService left running." -ForegroundColor Gray
+    }
+}
+
 Write-Host ""
-Write-Host "Done! Changes are 100% reversible using '2-Restore Original Settings.bat'." -ForegroundColor Cyan
+Write-Host "Done! Reboot once for MPO / TDR changes, and revert anytime via '2-Restore Original Settings.bat'." -ForegroundColor Cyan
 if (-not $NoPause) { Read-Host "Press Enter to close" }

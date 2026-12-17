@@ -88,15 +88,17 @@ PART 2: WHAT REALLY INTERNALLY CAUSES THE STUTTERING, CRASHES, & VISUAL BUGS
      real Windows HDR hardware state (0 on SDR panels), and offers the official
      DWM MPO disable tweak (OverlayTestMode=5).
 
-4. Dual Overlay Hook Collision (CoherentGTCore.dll) -> Random CTDs (0xc0000005)
-   - Control renders HUD, menus, and collectibles through Coherent GT
+4. Dual Overlay & Injector Hook Collision (CoherentGTCore.dll) -> 0xc0000005 CTDs
+   - Control renders HUD, maps, and menus through Coherent GT
      (coherentgtcore.dll / coherentuigt.dll).
    - Stacking multiple DXGI/D3D12 hooking overlays simultaneously (Steam Overlay
-     + NVIDIA Alt+Z Overlay + Discord / RTSS) causes competing Present/swapchain
-     detours, triggering 0xc0000005 access violations in CoherentGTCore.dll or
-     blackouts when opening an overlay.
-   - Fix: Keep only ONE overlay active (e.g., disable Steam Overlay when using
-     NVIDIA Alt+Z or Discord).
+     + NVIDIA Alt+Z Overlay + Windows Xbox Game Bar / GameDVR + Discord /
+     RTSS) or third-party audio injectors (Nahimic / A-Volute NahimicService)
+     causes competing Present()/swapchain detours or memory corruption,
+     triggering 0xc0000005 access violations in CoherentGTCore.dll or blackouts.
+   - Fix: Keep ONLY ONE overlay active (disable GameDVR/Game Bar via Script #3,
+     disable Steam Overlay when using NVIDIA Alt+Z, and pause NahimicService if
+     multi-hour CTDs occur).
 
 5. Intel Hybrid CPU Scheduling (P-Cores vs E-Cores) -> Crashes & Frame Hitches
    - Northlight engine (rl_rmdwin10_f.dll) was built before Intel 12th/13th/14th
@@ -188,6 +190,18 @@ PART 2: WHAT REALLY INTERNALLY CAUSES THE STUTTERING, CRASHES, & VISUAL BUGS
       graphics shaders or renderer.ini variables), config packs cannot alter
       jaw movement; fixing it requires a dedicated v1.30 skeletal/clip mod.
 
+12. Long-Session Crashes: Windows 2s TDR Timeout, Defender Stalls & LSAO Cache
+    - Default Windows Timeout Detection & Recovery (TDR) waits only 2 seconds
+      before forcefully resetting the GPU driver (0x887A0006 DXGI_ERROR_DEVICE_HUNG
+      or black-screen crash). Heavy late-game encounters (Anchor, Mold-1, Former,
+      Ashtray Maze / Take Control) or concurrent shadow-play video recording can
+      cause single frames to pause >2s, tripping Windows' 2s timer.
+    - Fix: Script #3 optionally sets TdrDelay=10 and TdrDdiDelay=10 (reversible),
+      disables background Xbox Game Bar / GameDVR hooks, adds ONLY Control's
+      install directory to Windows Defender Exclusions (eliminating real-time
+      AV scan stalls across 40+ GB .rmdp sector archives), and safely removes
+      mismatched old LSAO\cache_<W>x<H> directories after changing render resolution.
+
 --------------------------------------------------------------------------------
 PART 3: WHAT control_mod_fixes_everything ACTUALLY FIXES (FOREGROUND & BACKGROUND)
 --------------------------------------------------------------------------------
@@ -198,7 +212,8 @@ PART 3: WHAT control_mod_fixes_everything ACTUALLY FIXES (FOREGROUND & BACKGROUN
     * Queries EnumDisplaySettingsW + Win32_VideoController so Windows 125%/150%
       DPI scaling never corrupts the detected native screen resolution.
     * Checks Windows HDR MonitorDataStore state, Display Aspect/Ultrawide,
-      Windows HAGS (HwSchMode), hybrid MUX presence, Intel hybrid P/E core
+      Windows HAGS (HwSchMode), TdrDelay, Xbox Game Bar / GameDVR, running
+      overlay/Nahimic injectors, hybrid MUX presence, Intel hybrid P/E core
       mask, Steam LaunchOptions, CFG/MPO state, and read-only NvAPI DRS
       DLSS Override / Max Frame Rate status.
 - Safe Schema-Complete renderer.ini Patching (Normalizes Control JSON Format):
@@ -211,17 +226,42 @@ PART 3: WHAT control_mod_fixes_everything ACTUALLY FIXES (FOREGROUND & BACKGROUN
       High Post-Processing (1), Ultra LOD (2), High Shadows (1), 83.3% DLSS
       (1600x900 on 1080p) with resolution-aware CNN/Transformer selection,
       and zero Film Grain / Vignette / DoF / Motion Blur / MSAA.
-- Windows Stability Tweaks (Script #3, Admin UAC Only When Requested):
+    * Automatically removes mismatched orphan LSAO\cache_* resolution caches
+      when switching render scale.
+- Windows Long-Session Stability Tweaks (Script #3, Admin UAC Only When Requested):
     * Disables Control Flow Guard (CFG) per-executable ONLY for Control_DX12.exe
       and Control_DX11.exe.
     * Optionally disables Windows MPO (HKLM\...\Dwm\OverlayTestMode = 5).
+    * Optionally sets 10-second GPU TDR Guard (TdrDelay=10, TdrDdiDelay=10).
+    * Optionally disables Xbox Game Bar / GameDVR capture hooks safely per user.
+    * Optionally excludes Control's folder from Windows Defender real-time scans.
+    * Detects NahimicService if running and offers reversible Manual pause.
 - Portable P-Core Affinity Launchers:
     * Generates machine-local launchers\ & optional Desktop shortcuts dynamically
       at install time (never shipped pre-baked with someone else's PC paths).
 - 1-Click Full Uninstall & Public-Share Cleaner:
     * 2-Restore Original Settings.bat restores original renderer.ini, removes
-      shortcuts, and optionally reverts CFG & MPO registry keys.
+      shortcuts, and reverts CFG, MPO, TDR, GameDVR, Defender & Nahimic changes.
     * Menu Option [4] deletes backups\, launchers\, and DIAGNOSTIC_REPORT.txt
       (and .gitignore blocks them automatically) so the folder stays clean for
       Nexus Mods & GitHub publishing.
+
+--------------------------------------------------------------------------------
+PART 4: KNOWN IN-GAME PROGRESSION & SAVE-SLOT SOFTLOCKS (QUICK WORKAROUNDS)
+--------------------------------------------------------------------------------
+1. Starting a New Game Over Existing Saves (Pre-Opened Doors / Skipped Triggers):
+   - Control stores sectors individually inside Steam userdata\<id>\870780\remote
+     (or %USERPROFILE%\Saved Games\Remedy\Control). Starting a New Game while
+     old sector files exist can accidentally merge old state (pre-cleared
+     Control Points or missing Ahti/Override prompts).
+   - Fix: Always back up & clear old savegame-slot-* files before clicking New Game.
+2. Vanished "Interact" Prompt (My Brother's Keeper / Pump Station / Control Points):
+   - Caused by unbound Interact keybind resetting silently. Reset Controls to
+     Default in Options to restore prompts immediately without losing progress.
+3. AWE Dr. Hartman "Lights Already On" / Astral Plane / Take Control Checkpoints:
+   - Always use the generated P-Core launchers on Intel 12th-14th Gen / Core Ultra
+     CPUs to prevent Ashtray Maze & Foundation Astral Plane E-core freezes.
+   - If a mission trigger softlocks (AWE elevator or Hartman switches), verify
+     game files in Steam/Epic/GOG and reload the chapter from Mission Select, or
+     back up your save folder periodically before starting late-game missions.
 ================================================================================

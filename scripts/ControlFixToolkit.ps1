@@ -407,6 +407,40 @@ function Get-HardwareProfile {
         $hagsEnabled = ($hagsVal -eq 2)
     } catch {}
 
+    $tdrDelaySec = 2
+    try {
+        $tdrVal = (Get-ItemProperty "HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers" -Name TdrDelay -ErrorAction SilentlyContinue).TdrDelay
+        if ($null -ne $tdrVal -and [int]$tdrVal -gt 0) { $tdrDelaySec = [int]$tdrVal }
+    } catch {}
+
+    $gameDvrEnabled = $false
+    try {
+        $gcsVal = (Get-ItemProperty "HKCU:\System\GameConfigStore" -Name GameDVR_Enabled -ErrorAction SilentlyContinue).GameDVR_Enabled
+        $capVal = (Get-ItemProperty "HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR" -Name AppCaptureEnabled -ErrorAction SilentlyContinue).AppCaptureEnabled
+        $gameDvrEnabled = ($gcsVal -eq 1 -or $capVal -eq 1)
+    } catch {}
+
+    $nahSvc = Get-Service -Name 'NahimicService' -ErrorAction SilentlyContinue
+    $nahimicRunning = ($null -ne $nahSvc -and $nahSvc.Status -eq 'Running')
+
+    $activeOverlays = @()
+    try {
+        $procs = Get-Process -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName -Unique
+        foreach ($rule in @(
+            @{ P='NVIDIA Overlay'; L='NVIDIA Overlay (Alt+Z)' },
+            @{ P='GameBar'; L='Xbox Game Bar' },
+            @{ P='Discord'; L='Discord' },
+            @{ P='RTSS'; L='RivaTuner (RTSS)' },
+            @{ P='wallpaper32'; L='Wallpaper Engine' },
+            @{ P='wallpaper64'; L='Wallpaper Engine' },
+            @{ P='Nahimic3'; L='Nahimic Injector' }
+        )) {
+            if ($procs -contains $rule.P -and ($activeOverlays -notcontains $rule.L)) {
+                $activeOverlays += $rule.L
+            }
+        }
+    } catch {}
+
     $aspect = if ($screen.Height -gt 0) { [Math]::Round($screen.Width / [double]$screen.Height, 2) } else { 1.78 }
 
     $cfgDx12 = 'Default (System ON)'; $cfgDx11 = 'Default (System ON)'
@@ -434,6 +468,10 @@ function Get-HardwareProfile {
         IsUltrawide     = ($aspect -ge 2.2)
         WindowsHdrOn    = $hdrOn
         HagsEnabled     = $hagsEnabled
+        TdrDelaySec     = $tdrDelaySec
+        GameDvrEnabled  = $gameDvrEnabled
+        NahimicRunning  = $nahimicRunning
+        ActiveOverlays  = $activeOverlays
         MpoDisabled     = ($mpoVal -eq 5)
         CfgDx12State    = $cfgDx12
         CfgDx11State    = $cfgDx11
@@ -968,6 +1006,23 @@ function Update-RendererIni {
     return $iniPath
 }
 
+function Clear-StaleLsaoCache {
+    param([string]$InstallDir, [int]$RenderW, [int]$RenderH)
+    $lsaoDir = Join-Path $InstallDir 'LSAO'
+    if (-not (Test-Path $lsaoDir)) { return @() }
+    $keepName = "cache_${RenderW}x${RenderH}"
+    $removed = @()
+    Get-ChildItem $lsaoDir -Directory -Filter 'cache_*' -ErrorAction SilentlyContinue | ForEach-Object {
+        if ($_.Name -ne $keepName) {
+            try {
+                Remove-Item $_.FullName -Recurse -Force -ErrorAction Stop
+                $removed += $_.Name
+            } catch {}
+        }
+    }
+    return $removed
+}
+
 function New-OptimizedLaunchers {
     param([string]$InstallDir, $Hw, [switch]$DesktopShortcuts)
     New-Item -ItemType Directory -Force -Path $LaunchersDir | Out-Null
@@ -1182,8 +1237,21 @@ function Write-DiagnosticReport {
             $warnings += "[i] NVIDIA Control profile Max Frame Rate is uncapped: Cap at 60 FPS (for cool laptop temps / Alt+Z recording) or <= $($Hw.ScreenHz) FPS in NVIDIA App / Control Panel."
         }
     }
+    if ($Hw.TdrDelaySec -lt 8) {
+        $warnings += "[!] Windows GPU TDR Timeout is only $($Hw.TdrDelaySec)s: Run Script #3 ('3-Apply Windows Stability Tweaks (Admin).bat') to set TdrDelay=10s and prevent 0x887A0006 freezes in Anchor/Former/Ashtray Maze or recording."
+    }
+    if ($Hw.GameDvrEnabled) {
+        $warnings += "[!] Xbox Game Bar / GameDVR Capture is ON: background capture hooks can collide with NVIDIA/Steam overlays and cause CoherentGTCore.dll (0xc0000005) crashes. Disable via Script #3 or Windows Gaming settings."
+    }
+    if ($Hw.NahimicRunning) {
+        $warnings += "[!] Nahimic Audio Injector (NahimicService) is RUNNING: A-Volute/Nahimic hooks are a known cause of delayed DX12/CoherentGTCore crashes in long sessions. Script #3 can safely pause it while Realtek speakers stay working."
+    }
+    if ($Hw.ActiveOverlays -and ($Hw.ActiveOverlays -contains 'RivaTuner (RTSS)' -or $Hw.ActiveOverlays -contains 'Discord' -or $Hw.ActiveOverlays -contains 'Wallpaper Engine')) {
+        $warnings += "[i] Background hooks/VRAM consumers running ($($Hw.ActiveOverlays -join ', ')): Keep only ONE overlay active and pause Wallpaper Engine during 1+ hour sessions."
+    }
 
     $backupShown = if ($BackupFile) { $BackupFile } else { 'Fresh install (no prior renderer.ini existed)' }
+    $ovList = if ($Hw.ActiveOverlays -and $Hw.ActiveOverlays.Count -gt 0) { ($Hw.ActiveOverlays -join ', ') } else { 'None detected' }
 
     $report = @"
 CONTROL ULTIMATE EDITION - UNIVERSAL FIX DIAGNOSTIC REPORT
@@ -1211,20 +1279,25 @@ WINDOWS STABILITY STATUS:
   Control Flow Guard (DX12): $($Hw.CfgDx12State) (Recommended: False/Disabled)
   Control Flow Guard (DX11): $($Hw.CfgDx11State) (Recommended: False/Disabled)
   Windows MPO Disabled     : $($Hw.MpoDisabled) (OverlayTestMode=5 helps prevent 1b8 black screens)
+  GPU TDR Timeout Guard    : $($Hw.TdrDelaySec)s (Recommended: 10s for heavy DX12 scenes & capture)
+  Xbox Game Bar / GameDVR  : $(if ($Hw.GameDvrEnabled) { 'ON (Risk: disable for single-overlay safety)' } else { 'OFF (Safe)' })
+  Nahimic Injector Service : $(if ($Hw.NahimicRunning) { 'RUNNING (Monitor/pause if 1h+ CTDs occur)' } else { 'Stopped / Not Present' })
+  Active Overlay/Hook Procs: $ovList
 
 WARNINGS & NEXT ACTIONS:
 $($warnings -join "`r`n")
 
-GPU OVERLAY + LONG SESSION CHECKLIST:
-  1. Single Overlay Rule: Disable Steam Overlay if using NVIDIA Alt+Z or Discord Overlay (prevents CoherentGTCore.dll hook crashes).
+GPU OVERLAY + LONG SESSION & SAVE SAFETY CHECKLIST:
+  1. Single Overlay Rule: Keep GameDVR OFF, Steam Overlay OFF when recording with NVIDIA Alt+Z, and close RTSS/Discord Overlays (prevents CoherentGTCore.dll 0xc0000005 crashes).
   2. GPU Driver Control Panel -> Control_DX12.exe / Control_DX11.exe:
      - Max Frame Rate: Cap cleanly (e.g. 60 FPS for cool laptops / recording, or <= monitor Hz).
-     - Anisotropic Filtering: 16x.
+     - Anisotropic Filtering: 16x | Shader Cache Size (Global): 10 GB or Unlimited.
      - Power Management Mode: Prefer Maximum Performance (for Control only; keep laptops on AC).
-  3. Hybrid Laptop Display Mode: Avoid 'Automatic Display Switching' if 1b8 blackouts occur; use 'Optimus' or 'Dedicated GPU Only'.
-  4. NVIDIA Overlay (Alt+Z): Keep 'Desktop Capture' OFF and 'Game Filters / Photo Mode' OFF during long recordings.
-  5. Controller / Audio Stutter Fix: If gamepads cause micro-stutters, disable 'Steam Input' (Steam -> Control Properties -> Controller) and keep Windows Sound playback at 24-bit 48000 Hz (not 192000 Hz) to stop audio crackle.
-  6. Steam Achievements: 100% SAFE (renderer.ini edits, launch flags, and P-core affinity do not disable achievements).
+  3. Windows Defender & TDR Guard (Script #3): Set TdrDelay=10s + add Control folder to Defender Exclusions to prevent real-time .rmdp streaming stalls.
+  4. Hybrid Laptop Display Mode: Avoid 'Automatic Display Switching' if 1b8 blackouts occur; use 'Optimus' or 'Dedicated GPU Only'.
+  5. Controller / Audio / Mouse Polling: Disable 'Steam Input' if controllers stutter, use 24-bit 48000 Hz audio (not 192000 Hz), and keep mouse polling <= 1000 Hz.
+  6. Save & Progression Softlock Prevention: Before starting a New Game with prior completed saves, back up & clear Steam userdata\<id>\870780\remote (or Saved Games\Remedy\Control) so old sector data cannot pre-open doors or skip triggers. If Interact prompts vanish, reset Keybinds to Default.
+  7. Steam Achievements: 100% SAFE (renderer.ini edits, launch flags, and P-core affinity do not disable achievements).
 ====================================================================
 "@
     [System.IO.File]::WriteAllText($ReportPath, $report, (New-Object System.Text.UTF8Encoding($false)))
@@ -1284,7 +1357,12 @@ if ($Mode -eq 'Menu') {
     switch ($topChoice) {
         '2' {
             $adminScript = Join-Path $ScriptRoot 'Apply-WindowsTweaks.ps1'
-            Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$adminScript`""
+            $curSid = ''
+            try { $curSid = ([Security.Principal.WindowsIdentity]::GetCurrent()).User.Value } catch {}
+            $aArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$adminScript`""
+            if ($autoDir) { $aArgs += " -InstallDir `"$autoDir`"" }
+            if ($curSid) { $aArgs += " -UserSid `"$curSid`"" }
+            Start-Process powershell -Verb RunAs -ArgumentList $aArgs
             exit 0
         }
         '3' {
@@ -1398,6 +1476,7 @@ if ($Mode -eq 'Menu') {
 $meta = Get-PresetMeta -PresetName $chosenPreset -Hw $hw
 $backupFile = Backup-RendererIni -InstallDir $installDir
 $updatedIni = Update-RendererIni -InstallDir $installDir -Updates $meta.Settings
+$removedLsao = Clear-StaleLsaoCache -InstallDir $installDir -RenderW $meta.Settings.m_iRenderResolutionX -RenderH $meta.Settings.m_iRenderResolutionY
 New-OptimizedLaunchers -InstallDir $installDir -Hw $hw -DesktopShortcuts:$CreateDesktopShortcuts
 Write-DiagnosticReport -Hw $hw -InstallDir $installDir -Build $build -SteamOpt $steamOpt -PresetMeta $meta -BackupFile $backupFile
 
@@ -1405,6 +1484,9 @@ Write-Banner "Fixes Applied Successfully"
 Write-Host "Preset Applied : $($meta.Description)" -ForegroundColor Green
 Write-Host "Updated Config : $updatedIni" -ForegroundColor White
 if ($backupFile) { Write-Host "Backup Saved   : $backupFile" -ForegroundColor Gray }
+if ($removedLsao -and $removedLsao.Count -gt 0) {
+    Write-Host "Cleaned LSAO   : Removed stale cache(s) $($removedLsao -join ', ')" -ForegroundColor Gray
+}
 Write-Host "Launchers Ready: $LaunchersDir" -ForegroundColor Gray
 Write-Host "Full Report    : $ReportPath" -ForegroundColor Cyan
 Write-Host ""
@@ -1419,11 +1501,22 @@ if ($hw.NvDrs -and $hw.NvDrs.Available -and $hw.NvDrs.GlobalDlssOverride -and $h
     Write-Host "  In NVIDIA App -> Graphics -> Control -> DLSS Override - Model Presets," -ForegroundColor White
     Write-Host "  set it to 'Use the 3D application setting' (or Preset K) to stop white/black edge halos!" -ForegroundColor White
 }
+if ($hw.TdrDelaySec -lt 8 -or $hw.GameDvrEnabled -or $hw.NahimicRunning) {
+    Write-Host ""
+    Write-Host "LONG-SESSION STABILITY WARNINGS:" -ForegroundColor Yellow
+    if ($hw.TdrDelaySec -lt 8) { Write-Host "  - GPU TDR timeout is $($hw.TdrDelaySec)s (recommend 10s via Script #3 to prevent 0x887A0006 resets)" -ForegroundColor Yellow }
+    if ($hw.GameDvrEnabled) { Write-Host "  - Xbox Game Bar / GameDVR is ON (disable via Script #3 to avoid CoherentGTCore.dll crashes)" -ForegroundColor Yellow }
+    if ($hw.NahimicRunning) { Write-Host "  - NahimicService injector is RUNNING (optional reversible pause in Script #3)" -ForegroundColor Yellow }
+}
 if ($Mode -eq 'Menu') {
-    $runWin = Read-Host "`nAlso apply Windows DX12 Stutter Fix (CFG Off) & MPO Black-Screen Fix now? (Requires Admin UAC) [Y/N]"
+    $runWin = Read-Host "`nAlso apply Windows Stability Tweaks (CFG Off, MPO, 10s TDR, GameDVR Off, Defender)? (Admin UAC) [Y/N]"
     if ($runWin -match '^[Yy]') {
         $adminScript = Join-Path $ScriptRoot 'Apply-WindowsTweaks.ps1'
-        Start-Process powershell -Verb RunAs -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$adminScript`" -InstallDir `"$installDir`""
+        $curSid = ''
+        try { $curSid = ([Security.Principal.WindowsIdentity]::GetCurrent()).User.Value } catch {}
+        $aArgs = "-NoProfile -ExecutionPolicy Bypass -File `"$adminScript`" -InstallDir `"$installDir`""
+        if ($curSid) { $aArgs += " -UserSid `"$curSid`"" }
+        Start-Process powershell -Verb RunAs -ArgumentList $aArgs
     }
 }
 if (-not $NoPause) { Read-Host "`nPress Enter to close" }
