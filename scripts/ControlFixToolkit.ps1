@@ -564,13 +564,17 @@ function Get-VdfAppBlock {
 
 function Get-SteamLaunchOptionStatus {
     $result = [PSCustomObject]@{
-        Found         = $false
-        SteamRunning  = ($null -ne (Get-Process steam -ErrorAction SilentlyContinue))
-        LaunchOptions = ''
-        VdfPaths      = @()
+        Found                = $false
+        SteamRunning         = ($null -ne (Get-Process steam -ErrorAction SilentlyContinue))
+        SteamExe             = ''
+        LaunchOptions        = ''
+        SteamOverlayDisabled = $false
+        VdfPaths             = @()
     }
     try {
-        $steamPath = (Get-ItemProperty "HKCU:\Software\Valve\Steam" -ErrorAction SilentlyContinue).SteamPath
+        $steamReg = Get-ItemProperty "HKCU:\Software\Valve\Steam" -ErrorAction SilentlyContinue
+        $steamPath = $steamReg.SteamPath
+        if ($steamReg.SteamExe) { $result.SteamExe = ([string]$steamReg.SteamExe -replace '/', '\') }
         if (-not $steamPath) { return $result }
         $steamPath = $steamPath -replace '/', '\'
         $userdata = Join-Path $steamPath 'userdata'
@@ -582,13 +586,117 @@ function Get-SteamLaunchOptionStatus {
             if ($blk) {
                 $result.Found = $true
                 $result.VdfPaths += $vdf.FullName
-                if ($blk -match '"LaunchOptions"\s+"([^"]*)"') {
-                    $result.LaunchOptions = $Matches[1]
+                if ($blk -match '"LaunchOptions"\s+"((?:\\.|[^"\\])*)"') {
+                    $result.LaunchOptions = ($Matches[1] -replace '\\"', '"')
+                }
+                if ($blk -match '"OverlayAppEnable"\s+"0"' -or $blk -match '"DisableOverlay"\s+"1"') {
+                    $result.SteamOverlayDisabled = $true
                 }
             }
         }
     } catch {}
     return $result
+}
+
+function Get-RecommendedSteamLaunchCommand {
+    param($Hw, [string]$RecommendedApi)
+    $api = if ($RecommendedApi) { $RecommendedApi } else { '-dx12' }
+    if ($Hw.IsHybridCpu -and $Hw.PCoreMask -gt 0) {
+        $hexMask = [Convert]::ToString([int64]$Hw.PCoreMask, 16).ToUpper()
+        return "cmd /c start `"`" /b /wait /affinity $hexMask %command% $api"
+    }
+    return $api
+}
+
+function Remove-DuplicateDesktopShortcuts {
+    $removed = @()
+    try {
+        $desktop = [Environment]::GetFolderPath('Desktop')
+        foreach ($lnk in @('Control (DX12 Optimized).lnk', 'Control (DX11 Optimized).lnk')) {
+            $p = Join-Path $desktop $lnk
+            if (Test-Path $p) {
+                Remove-Item $p -Force -ErrorAction Stop
+                $removed += $lnk
+            }
+        }
+    } catch {}
+    return $removed
+}
+
+function Update-VdfStringKeyInBlock {
+    param([string]$Block, [string]$Key, [string]$EscapedValue)
+    $pat = "(?m)^([ \t]*`"" + [regex]::Escape($Key) + "`"[ \t]+`")((?:\\.|[^`"\\])*)(`")"
+    $m = [regex]::Match($Block, $pat)
+    if ($m.Success) {
+        return $Block.Substring(0, $m.Groups[2].Index) + $EscapedValue + $Block.Substring($m.Groups[2].Index + $m.Groups[2].Length)
+    }
+    $nl = if ($Block -match "`r`n") { "`r`n" } else { "`n" }
+    $indent = "`t`t`t`t`t`t"
+    if ($Block -match "(?m)^([ \t]+)`"[A-Za-z0-9_]+`"[ \t]+`"") { $indent = $Matches[1] }
+    $trimmedEnd = $Block.TrimEnd("`r", "`n", "`t", " ")
+    return $trimmedEnd + $nl + $indent + "`"$Key`"`t`t`"$EscapedValue`"$nl`t`t`t`t`t"
+}
+
+function Remove-VdfKeyInBlock {
+    param([string]$Block, [string]$Key)
+    $pat = "(?m)^[ \t]*`"" + [regex]::Escape($Key) + "`"[ \t]+`"(?:\\.|[^`"\\])*`"[ \t]*\r?\n?"
+    return [regex]::Replace($Block, $pat, '')
+}
+
+function Set-SteamLocalConfigLaunch {
+    param([string[]]$VdfPaths, [string]$LaunchOptionsVal, [bool]$DisableOverlay, [bool]$RestoreMode)
+    if (-not $VdfPaths -or $VdfPaths.Count -eq 0) { return $false }
+    if ($null -ne (Get-Process steam -ErrorAction SilentlyContinue)) { return $false }
+
+    New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null
+    $updatedAny = $false
+    $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+
+    foreach ($vdf in ($VdfPaths | Select-Object -Unique)) {
+        if (-not (Test-Path $vdf)) { continue }
+        $raw = Get-Content $vdf -Raw -Encoding UTF8 -ErrorAction SilentlyContinue
+        if (-not $raw) { continue }
+
+        $m = [regex]::Match($raw, '"870780"\s*\{')
+        if (-not $m.Success) { continue }
+        $start = $m.Index + $m.Length
+        $depth = 1; $end = -1
+        for ($i = $start; $i -lt $raw.Length; $i++) {
+            if ($raw[$i] -eq '{') { $depth++ }
+            elseif ($raw[$i] -eq '}') {
+                $depth--
+                if ($depth -eq 0) { $end = $i; break }
+            }
+        }
+        if ($end -le $start) { continue }
+
+        $origBlk = $raw.Substring($start, $end - $start)
+        $newBlk = $origBlk
+        if ($RestoreMode) {
+            $newBlk = Update-VdfStringKeyInBlock -Block $newBlk -Key 'LaunchOptions' -EscapedValue ''
+            $newBlk = Remove-VdfKeyInBlock -Block $newBlk -Key 'OverlayAppEnable'
+            $newBlk = Remove-VdfKeyInBlock -Block $newBlk -Key 'DisableOverlay'
+        } else {
+            $escaped = ($LaunchOptionsVal -replace '"', '\"')
+            $newBlk = Update-VdfStringKeyInBlock -Block $newBlk -Key 'LaunchOptions' -EscapedValue $escaped
+            if ($DisableOverlay) {
+                $newBlk = Update-VdfStringKeyInBlock -Block $newBlk -Key 'OverlayAppEnable' -EscapedValue '0'
+            }
+        }
+
+        if ($newBlk -ne $origBlk) {
+            $newRaw = $raw.Substring(0, $start) + $newBlk + $raw.Substring($end)
+            $openCnt = ([regex]::Matches($newRaw, '\{')).Count
+            $closeCnt = ([regex]::Matches($newRaw, '\}')).Count
+            if ($openCnt -eq $closeCnt) {
+                $stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+                Copy-Item $vdf (Join-Path $BackupRoot "localconfig.vdf.$stamp.bak") -Force
+                [System.IO.File]::WriteAllText($vdf, $newRaw, $utf8NoBom)
+                $updatedAny = $true
+            }
+        }
+    }
+    return $updatedAny
 }
 
 function Backup-RendererIni {
@@ -1223,11 +1331,15 @@ function Write-DiagnosticReport {
     if (-not $Hw.WindowsHdrOn) {
         $warnings += "[i] Windows HDR is OFF (SDR panel): Force-disabled m_eAllowHDR=0 in renderer.ini to avoid SDR black-screen / washed-out bugs."
     }
+    $recSteamCmd = Get-RecommendedSteamLaunchCommand -Hw $Hw -RecommendedApi $PresetMeta.RecommendedApi
     if ($Hw.IsHybridCpu) {
-        $warnings += "[i] Hybrid CPU detected ($($Hw.CpuName)): Use the included Launchers (or Set Affinity) to keep Control on Performance cores (Mask $($Hw.PCoreMask)) and avoid E-core crashes."
+        $warnings += "[i] Hybrid CPU detected ($($Hw.CpuName)): Pin Control strictly to Performance cores (Mask $($Hw.PCoreMask) / 0x$([Convert]::ToString([int64]$Hw.PCoreMask, 16).ToUpper())) via Steam Launch Options ('$recSteamCmd') so your original Steam shortcut applies P-cores automatically without a second shortcut."
     }
-    if ($SteamOpt.Found -and $SteamOpt.LaunchOptions -notmatch ("(?i)(?:^|\s)" + [regex]::Escape($PresetMeta.RecommendedApi) + "(?:\s|$)")) {
-        $warnings += "[!] Steam Launch Options currently: '$($SteamOpt.LaunchOptions)' -> Recommended for your preset: '$($PresetMeta.RecommendedApi)'."
+    if ($SteamOpt.Found -and $SteamOpt.LaunchOptions -ne $recSteamCmd) {
+        $warnings += "[!] Steam Launch Options currently: '$($SteamOpt.LaunchOptions)' -> Set to '$recSteamCmd' in Steam -> Control Properties -> General."
+    }
+    if ($SteamOpt.Found -and ($Hw.ActiveOverlays -contains 'NVIDIA Overlay (Alt+Z)') -and (-not $SteamOpt.SteamOverlayDisabled)) {
+        $warnings += "[!] NVIDIA Overlay is running while Steam Overlay is still active: turn OFF 'Enable the Steam Overlay while in-game' in Steam Properties so only 1 overlay hooks CoherentGTCore.dll."
     }
     if ($Hw.NvDrs -and $Hw.NvDrs.Available) {
         if ($Hw.NvDrs.GlobalDlssOverride -and $Hw.NvDrs.ControlDlssOverride -ne 'OFF') {
@@ -1273,7 +1385,7 @@ $gpuLines
 APPLIED PRESET:
   Profile    : $($PresetMeta.Name)
   Summary    : $($PresetMeta.Description)
-  Steam Flag : $($PresetMeta.RecommendedApi)
+  Steam Cmd  : $recSteamCmd
 
 WINDOWS STABILITY STATUS:
   Control Flow Guard (DX12): $($Hw.CfgDx12State) (Recommended: False/Disabled)
@@ -1282,22 +1394,23 @@ WINDOWS STABILITY STATUS:
   GPU TDR Timeout Guard    : $($Hw.TdrDelaySec)s (Recommended: 10s for heavy DX12 scenes & capture)
   Xbox Game Bar / GameDVR  : $(if ($Hw.GameDvrEnabled) { 'ON (Risk: disable for single-overlay safety)' } else { 'OFF (Safe)' })
   Nahimic Injector Service : $(if ($Hw.NahimicRunning) { 'RUNNING (Monitor/pause if 1h+ CTDs occur)' } else { 'Stopped / Not Present' })
+  Steam Overlay Disabled   : $($SteamOpt.SteamOverlayDisabled)
   Active Overlay/Hook Procs: $ovList
 
 WARNINGS & NEXT ACTIONS:
 $($warnings -join "`r`n")
 
-GPU OVERLAY + LONG SESSION & SAVE SAFETY CHECKLIST:
-  1. Single Overlay Rule: Keep GameDVR OFF, Steam Overlay OFF when recording with NVIDIA Alt+Z, and close RTSS/Discord Overlays (prevents CoherentGTCore.dll 0xc0000005 crashes).
-  2. GPU Driver Control Panel -> Control_DX12.exe / Control_DX11.exe:
-     - Max Frame Rate: Cap cleanly (e.g. 60 FPS for cool laptops / recording, or <= monitor Hz).
-     - Anisotropic Filtering: 16x | Shader Cache Size (Global): 10 GB or Unlimited.
-     - Power Management Mode: Prefer Maximum Performance (for Control only; keep laptops on AC).
-  3. Windows Defender & TDR Guard (Script #3): Set TdrDelay=10s + add Control folder to Defender Exclusions to prevent real-time .rmdp streaming stalls.
-  4. Hybrid Laptop Display Mode: Avoid 'Automatic Display Switching' if 1b8 blackouts occur; use 'Optimus' or 'Dedicated GPU Only'.
-  5. Controller / Audio / Mouse Polling: Disable 'Steam Input' if controllers stutter, use 24-bit 48000 Hz audio (not 192000 Hz), and keep mouse polling <= 1000 Hz.
-  6. Save & Progression Softlock Prevention: Before starting a New Game with prior completed saves, back up & clear Steam userdata\<id>\870780\remote (or Saved Games\Remedy\Control) so old sector data cannot pre-open doors or skip triggers. If Interact prompts vanish, reset Keybinds to Default.
-  7. Steam Achievements: 100% SAFE (renderer.ini edits, launch flags, and P-core affinity do not disable achievements).
+GPU OVERLAY, GAMEPLAY BUGS & SAVE SAFETY CHECKLIST:
+  1. Single Original Steam Shortcut: Use Launch Options '$recSteamCmd' so your original Steam Desktop icon / Play button pins P-cores and skips the DX popup automatically (no second shortcut needed).
+  2. Single Overlay Rule: Keep GameDVR OFF, Steam Overlay OFF when recording with NVIDIA Alt+Z, and close RTSS/Discord Overlays (prevents CoherentGTCore.dll 0xc0000005 crashes & dialogue cursor locks).
+  3. GPU Driver Control Panel -> Control_DX12.exe / Control_DX11.exe:
+     - Max Frame Rate: Cap <= monitor Hz (60 FPS recommended on laptops/recording; prevents >120 FPS Telekinesis Launch & ragdoll physics jitter).
+     - Anisotropic Filtering: 16x | Shader Cache Size (Global): 10 GB or Unlimited | Power: Prefer Max Perf.
+  4. Windows Defender & TDR Guard (Script #3): Set TdrDelay=10s + add Control folder to Defender Exclusions to prevent real-time .rmdp stalls and Anchor/Former/Mold-1/Ashtray Maze timeouts.
+  5. Blank Map / Elevator / Boss Softlocks: Blank sector map -> Fast Travel at a Control Point & wait for sub-map load; stuck door/Tommasi/Salvador/Mold-1 -> Fast Travel to another sector & back or Mission Select from Main Menu.
+  6. Audio & Controller: Disable Steam Input if dialogue cursors/controllers lock up; use 24-bit 48000 Hz audio (stops missing voice/SFX desync & 192 kHz crackle); keep mouse polling <= 1000 Hz.
+  7. Save & Progression Softlock Prevention: Before starting a New Game with prior saves, back up & clear Steam userdata\<id>\870780\remote (or Saved Games\Remedy\Control) so old sector data cannot pre-open doors. If Interact prompts vanish, reset Keybinds to Default.
+  8. Steam Achievements: 100% SAFE (renderer.ini edits, %command% Launch Options, and P-core affinity do not disable achievements).
 ====================================================================
 "@
     [System.IO.File]::WriteAllText($ReportPath, $report, (New-Object System.Text.UTF8Encoding($false)))
@@ -1317,10 +1430,16 @@ function Invoke-Restore {
         Write-Host "[!] No original renderer.ini backup found." -ForegroundColor Yellow
     }
 
-    $desktop = [Environment]::GetFolderPath('Desktop')
-    foreach ($lnk in @('Control (DX12 Optimized).lnk', 'Control (DX11 Optimized).lnk')) {
-        $p = Join-Path $desktop $lnk
-        if (Test-Path $p) { Remove-Item $p -Force; Write-Host "[OK] Removed desktop shortcut: $lnk" -ForegroundColor Green }
+    $removedLnks = Remove-DuplicateDesktopShortcuts
+    foreach ($r in $removedLnks) { Write-Host "[OK] Removed extra desktop shortcut: $r" -ForegroundColor Green }
+
+    $st = Get-SteamLaunchOptionStatus
+    if ($st.Found -and (-not $st.SteamRunning)) {
+        if (Set-SteamLocalConfigLaunch -VdfPaths $st.VdfPaths -LaunchOptionsVal '' -DisableOverlay:$false -RestoreMode:$true) {
+            Write-Host "[OK] Cleared toolkit Steam Launch Options / Overlay override in localconfig.vdf." -ForegroundColor Green
+        }
+    } elseif ($st.Found -and $st.SteamRunning -and $st.LaunchOptions -match 'affinity') {
+        Write-Host "[i] Clear Steam Launch Options in Steam -> Control Properties -> General if you want defaults." -ForegroundColor Yellow
     }
     Write-Host ""
     Write-Host "If you also applied Windows CFG / MPO tweaks via script #3, run script #3 and choose Restore." -ForegroundColor Cyan
@@ -1438,11 +1557,11 @@ if ($Mode -eq 'Menu') {
             } else {
                 $chosenPreset = if ($vramVal -lt 4.5) { 'MinSpec4GB_DX11' } else { 'SmoothPerf_DX11' }
             }
-            $CreateDesktopShortcuts = $true
+            $CreateDesktopShortcuts = ($build.StoreType -ne 'Steam')
         }
-        '2' { $chosenPreset = if ($vramVal -lt 4.5) { 'MinSpec4GB_DX11' } else { 'SmoothPerf_DX11' }; $CreateDesktopShortcuts = $true }
-        '3' { $chosenPreset = if ($vramVal -ge 7.5) { 'High8GB_DX12' } elseif ($isRtxGpu) { 'Balanced6GB_DX12' } else { 'VanillaSafe6GB_DX11' }; $CreateDesktopShortcuts = $true }
-        '4' { $chosenPreset = if ($isRtxGpu) { 'HighRT8GB_DX12' } else { 'High8GB_DX12' }; $CreateDesktopShortcuts = $true }
+        '2' { $chosenPreset = if ($vramVal -lt 4.5) { 'MinSpec4GB_DX11' } else { 'SmoothPerf_DX11' }; $CreateDesktopShortcuts = ($build.StoreType -ne 'Steam') }
+        '3' { $chosenPreset = if ($vramVal -ge 7.5) { 'High8GB_DX12' } elseif ($isRtxGpu) { 'Balanced6GB_DX12' } else { 'VanillaSafe6GB_DX11' }; $CreateDesktopShortcuts = ($build.StoreType -ne 'Steam') }
+        '4' { $chosenPreset = if ($isRtxGpu) { 'HighRT8GB_DX12' } else { 'High8GB_DX12' }; $CreateDesktopShortcuts = ($build.StoreType -ne 'Steam') }
         '5' {
             Write-Host "`nAll Presets:" -ForegroundColor Cyan
             Write-Host "  1) SmoothPerf_DX12     - RTX Smooth Playback (DX12 + 83% DLSS Anti-Fizzle, Ultra LOD, High Shadows)"
@@ -1465,9 +1584,9 @@ if ($Mode -eq 'Menu') {
                 '8' { 'NativeDLAA_DX12' }
                 default { $autoName }
             }
-            $CreateDesktopShortcuts = $true
+            $CreateDesktopShortcuts = ($build.StoreType -ne 'Steam')
         }
-        default { $chosenPreset = $autoName; $CreateDesktopShortcuts = $true }
+        default { $chosenPreset = $autoName; $CreateDesktopShortcuts = ($build.StoreType -ne 'Steam') }
     }
 } elseif ($chosenPreset -eq 'Auto') {
     $chosenPreset = Get-RecommendedPresetName -Hw $hw
@@ -1477,7 +1596,45 @@ $meta = Get-PresetMeta -PresetName $chosenPreset -Hw $hw
 $backupFile = Backup-RendererIni -InstallDir $installDir
 $updatedIni = Update-RendererIni -InstallDir $installDir -Updates $meta.Settings
 $removedLsao = Clear-StaleLsaoCache -InstallDir $installDir -RenderW $meta.Settings.m_iRenderResolutionX -RenderH $meta.Settings.m_iRenderResolutionY
-New-OptimizedLaunchers -InstallDir $installDir -Hw $hw -DesktopShortcuts:$CreateDesktopShortcuts
+
+$removedShortcuts = @()
+if ($build.StoreType -ne 'Steam' -or $CreateDesktopShortcuts) {
+    New-OptimizedLaunchers -InstallDir $installDir -Hw $hw -DesktopShortcuts:$CreateDesktopShortcuts
+} else {
+    $removedShortcuts = Remove-DuplicateDesktopShortcuts
+}
+
+$recSteamCmd = Get-RecommendedSteamLaunchCommand -Hw $hw -RecommendedApi $meta.RecommendedApi
+$steamSynced = $false
+$copiedClipboard = $false
+$hasNvOverlay = ($hw.ActiveOverlays -contains 'NVIDIA Overlay (Alt+Z)')
+
+if ($build.StoreType -eq 'Steam' -and $steamOpt.Found) {
+    try { Set-Clipboard -Value $recSteamCmd -ErrorAction Stop; $copiedClipboard = $true } catch {}
+    if (-not $steamOpt.SteamRunning) {
+        $steamSynced = Set-SteamLocalConfigLaunch -VdfPaths $steamOpt.VdfPaths -LaunchOptionsVal $recSteamCmd -DisableOverlay:$hasNvOverlay -RestoreMode:$false
+        if ($steamSynced) { $steamOpt = Get-SteamLaunchOptionStatus }
+    } elseif ($Mode -eq 'Menu' -and ($steamOpt.LaunchOptions -ne $recSteamCmd -or ($hasNvOverlay -and -not $steamOpt.SteamOverlayDisabled))) {
+        Write-Host ""
+        Write-Host "Steam Launch Integration (Uses YOUR Original Steam Shortcut - No Extra Shortcuts!):" -ForegroundColor Cyan
+        Write-Host "  Target Launch Options : $recSteamCmd" -ForegroundColor White
+        $syncAns = Read-Host "  Automatically restart Steam briefly to apply this directly (backup saved)? [Y/N]"
+        if ($syncAns -match '^[Yy]' -and $steamOpt.SteamExe -and (Test-Path $steamOpt.SteamExe)) {
+            Write-Host "Closing Steam gracefully..." -ForegroundColor Gray
+            Start-Process $steamOpt.SteamExe -ArgumentList '-shutdown'
+            $waitEnd = (Get-Date).AddSeconds(20)
+            while ((Get-Date) -lt $waitEnd -and ($null -ne (Get-Process steam -ErrorAction SilentlyContinue))) { Start-Sleep -Milliseconds 500 }
+            if ($null -eq (Get-Process steam -ErrorAction SilentlyContinue)) {
+                $steamSynced = Set-SteamLocalConfigLaunch -VdfPaths $steamOpt.VdfPaths -LaunchOptionsVal $recSteamCmd -DisableOverlay:$hasNvOverlay -RestoreMode:$false
+                Start-Process $steamOpt.SteamExe
+                $steamOpt = Get-SteamLaunchOptionStatus
+            } else {
+                Write-Host "[!] Steam did not exit within 20s; left Clipboard ready instead." -ForegroundColor Yellow
+            }
+        }
+    }
+}
+
 Write-DiagnosticReport -Hw $hw -InstallDir $installDir -Build $build -SteamOpt $steamOpt -PresetMeta $meta -BackupFile $backupFile
 
 Write-Banner "Fixes Applied Successfully"
@@ -1487,13 +1644,31 @@ if ($backupFile) { Write-Host "Backup Saved   : $backupFile" -ForegroundColor Gr
 if ($removedLsao -and $removedLsao.Count -gt 0) {
     Write-Host "Cleaned LSAO   : Removed stale cache(s) $($removedLsao -join ', ')" -ForegroundColor Gray
 }
-Write-Host "Launchers Ready: $LaunchersDir" -ForegroundColor Gray
+if ($removedShortcuts -and $removedShortcuts.Count -gt 0) {
+    Write-Host "Cleaned Icons  : Removed duplicate Desktop shortcut(s) ($($removedShortcuts -join ', '))" -ForegroundColor Gray
+}
+if ($build.StoreType -ne 'Steam' -or $CreateDesktopShortcuts) {
+    Write-Host "Launchers Ready: $LaunchersDir" -ForegroundColor Gray
+}
 Write-Host "Full Report    : $ReportPath" -ForegroundColor Cyan
 Write-Host ""
-Write-Host "IMPORTANT STEAM SETTING:" -ForegroundColor Yellow
-Write-Host "  In Steam -> Right-click Control -> Properties -> General -> Launch Options," -ForegroundColor Yellow
-Write-Host "  set Launch Options to:   $($meta.RecommendedApi)" -ForegroundColor White
-Write-Host "  (Current Steam Launch Options: '$($steamOpt.LaunchOptions)')" -ForegroundColor Gray
+if ($build.StoreType -eq 'Steam') {
+    if ($steamSynced) {
+        Write-Host "[OK] ORIGINAL STEAM SHORTCUT UPDATED AUTOMATICALLY!" -ForegroundColor Green
+        Write-Host "  Simply launch from Steam Play or your original 'Control Ultimate Edition' Desktop icon." -ForegroundColor White
+        Write-Host "  Applied Launch Options: $recSteamCmd" -ForegroundColor Gray
+    } else {
+        Write-Host "IMPORTANT STEAM SETTING (Applies P-Cores + $($meta.RecommendedApi) via YOUR Original Steam Shortcut):" -ForegroundColor Yellow
+        Write-Host "  In Steam -> Right-click Control -> Properties -> General -> Launch Options," -ForegroundColor Yellow
+        Write-Host "  paste this exact line:" -ForegroundColor Yellow
+        Write-Host "    $recSteamCmd" -ForegroundColor White
+        if ($copiedClipboard) { Write-Host "  [Copied to your Windows Clipboard automatically - just press Ctrl+V!]" -ForegroundColor Green }
+        Write-Host "  (Current Steam Launch Options: '$($steamOpt.LaunchOptions)')" -ForegroundColor Gray
+    }
+    if ($hasNvOverlay -and -not $steamOpt.SteamOverlayDisabled) {
+        Write-Host "  Also toggle OFF 'Enable the Steam Overlay while in-game' right above Launch Options (NVIDIA Overlay is active)." -ForegroundColor Yellow
+    }
+}
 if ($hw.NvDrs -and $hw.NvDrs.Available -and $hw.NvDrs.GlobalDlssOverride -and $hw.NvDrs.ControlDlssOverride -ne 'OFF') {
     Write-Host ""
     Write-Host "IMPORTANT NVIDIA APP NOTICE (ANTI-AURA / ANTI-HALO):" -ForegroundColor Yellow

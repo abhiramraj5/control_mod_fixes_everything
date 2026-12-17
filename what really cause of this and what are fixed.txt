@@ -22,21 +22,18 @@ PART 1: LAUNCHERS, SHORTCUTS, & WHY GAME BINARIES ARE NEVER MODIFIED
      and process CPU affinity is 100% Steam Achievements safe and completely
      reversible via "2-Restore Original Settings.bat".
 
-3. How the Optional Optimized Launchers Work (launchers\Launch-Control-Optimized.ps1):
-   - They do NOT create a modified game .exe. They launch your original
-     Control_DX12.exe / Control_DX11.exe (or steam://rungameid/870780 when Steam
-     Launch Options already match).
-   - Steamworks Relaunch Protection: platform_rmdwin10_f.dll imports
-     SteamAPI_RestartAppIfNecessary(870780). If you launch Control_DX11.exe
-     directly while Steam is running with -dx12 in Launch Options, Steamworks
-     would normally close that process and restart via Steam (ignoring DX11
-     and breaking process-affinity tracking). Launch-Control-Optimized.ps1 scopes
-     SteamAppId=870780 and SteamGameId=870780 to the child launch environment
-     only (without dropping stray files in your game folder), keeping Steam
-     Achievements & Cloud Saves working while launching the exact DX API chosen.
-   - Hybrid CPU P-Core Pinning: Queries Win32 GetLogicalProcessorInformationEx
-     to identify Performance Cores (P-cores) vs Efficiency Cores (E-cores) and
-     applies ProcessorAffinity once the game process starts.
+3. Single Original Steam Shortcut + Optional Epic/GOG Launchers (v1.5 Upgrade):
+   - Steam players do NOT want a second Desktop shortcut or extra wrapper .exe!
+   - When Control.exe is launched through Steam Launch Options using:
+       cmd /c start "" /b /wait /affinity <HEX> %command% -dx12
+     Windows sets the P-Core ProcessorAffinity bitmask directly on Control.exe,
+     passes -dx12 (skipping the DX11/DX12 popup), and Control_DX12.exe inherits
+     the exact P-Core CPU affinity mask automatically on creation!
+   - That means clicking the ORIGINAL Steam Desktop icon or Steam's Play button
+     applies both DX12/DX11 and Hybrid CPU P-Core pinning with ZERO extra
+     shortcuts, ZERO modified executables, and 100% Steam Achievements safety.
+   - For Epic Games / GOG installs (which lack Steam's %command%), optional
+     launchers\Launch-Control-Optimized.ps1 scopes Steam-safe env vars cleanly.
 
 --------------------------------------------------------------------------------
 PART 2: WHAT REALLY INTERNALLY CAUSES THE STUTTERING, CRASHES, & VISUAL BUGS
@@ -236,32 +233,62 @@ PART 3: WHAT control_mod_fixes_everything ACTUALLY FIXES (FOREGROUND & BACKGROUN
     * Optionally disables Xbox Game Bar / GameDVR capture hooks safely per user.
     * Optionally excludes Control's folder from Windows Defender real-time scans.
     * Detects NahimicService if running and offers reversible Manual pause.
-- Portable P-Core Affinity Launchers:
-    * Generates machine-local launchers\ & optional Desktop shortcuts dynamically
-      at install time (never shipped pre-baked with someone else's PC paths).
+- Steam-Unified Launch Integration (Zero Duplicate Desktop Shortcuts):
+    * Computes the exact P-Core hex affinity mask and sets/copies
+      "cmd /c start \"\" /b /wait /affinity <HEX> %command% -dx12" for Steam
+      (updating localconfig.vdf safely with backup when Steam is closed, or
+      removing leftover duplicate .lnk Desktop shortcuts so ONLY your original
+      Control Ultimate Edition Steam shortcut stays on Desktop).
+    * Epic Games / GOG installs generate standalone launchers\ instead.
 - 1-Click Full Uninstall & Public-Share Cleaner:
-    * 2-Restore Original Settings.bat restores original renderer.ini, removes
-      shortcuts, and reverts CFG, MPO, TDR, GameDVR, Defender & Nahimic changes.
+    * 2-Restore Original Settings.bat restores original renderer.ini, clears
+      toolkit Steam LaunchOptions / Overlay overrides cleanly, and reverts CFG,
+      MPO, TDR, GameDVR, Defender & Nahimic changes.
     * Menu Option [4] deletes backups\, launchers\, and DIAGNOSTIC_REPORT.txt
       (and .gitignore blocks them automatically) so the folder stays clean for
       Nexus Mods & GitHub publishing.
 
 --------------------------------------------------------------------------------
-PART 4: KNOWN IN-GAME PROGRESSION & SAVE-SLOT SOFTLOCKS (QUICK WORKAROUNDS)
+PART 4: KNOWN IN-GAME GAMEPLAY BUGS, PROGRESSION SOFTLOCKS & WORKAROUNDS
 --------------------------------------------------------------------------------
-1. Starting a New Game Over Existing Saves (Pre-Opened Doors / Skipped Triggers):
+1. Blank / Unrendered Sector Map & Geometry Pop-In:
+   - Cause: DX12 texture-pool collapse or Fullscreen alt-tab swapchain reset.
+   - Prevention/Fix: Borderless (1) + Medium Textures (1) on 6 GB DX12 +
+     Defender folder exclusion. In-game: open Fast Travel at any Control Point
+     and wait 3-5s for sub-map geometry to load.
+2. Telekinesis Launch Jitter, Ragdoll Clipping & Falling Through Floors:
+   - Cause: Northlight physics delta instability above 120-144 FPS + E-core
+     or Defender streaming hitches dropping floor collision during long runs.
+   - Fix: m_bUncapFPS=false + driver FPS cap (60 FPS for laptops/capture or
+     <= monitor Hz) + P-Core pinning + Defender exclusion. If falling, Fast
+     Travel to a Control Point or quit/reload checkpoint.
+3. Dialogue Wheel / Control Point Cursor Freeze:
+   - Cause: Steam Input virtual controller hooks + multi-overlay focus steal.
+   - Fix: Disable GameDVR & keep single overlay active; disable Steam Input in
+     Steam -> Control Properties -> Controller (or use wired USB controller).
+4. Missing Spoken Voices / Hotline Cutscenes (SFX + Subtitles Only):
+   - Cause: Windows audio >48 kHz (192000 Hz) or Nahimic APO channel routing.
+   - Fix: Set Windows Sound playback to 24-bit 48000 Hz, pause NahimicService
+     via Script #3, and restart the game client cleanly.
+5. Achievement Counter Desync (Shield Rush / Foundation Hidden Locations):
+   - Cause: Multi-instance launcher bounce or cloud/save cache lag.
+   - Fix: Launch cleanly via original Steam shortcut (-dx12) without spawning
+     conflicting wrapper instances; trigger 1 extra collectible/action or load
+     chapter via Mission Select if stuck near 100%.
+6. Boss & Arena Softlocks (Tommasi, Salvador, Former, Mold-1, AWE Hartman, Elevators):
+   - Cause: Enemy clipping out of bounds, lingering spawn-room waves, or
+     out-of-order Foundation/AWE mission scripts / E-core Foundation crashes.
+   - Fix: Die or Fast Travel to another sector (e.g. Executive) and back to
+     reset arena/elevator scripts; for AWE Hartman "lights already on" or AWE
+     elevator lockups, verify game files in Steam and use Main Menu Mission
+     Select to replay from the chapter start cleanly.
+7. Starting a New Game Over Existing Saves (Pre-Opened Doors / Skipped Triggers):
    - Control stores sectors individually inside Steam userdata\<id>\870780\remote
      (or %USERPROFILE%\Saved Games\Remedy\Control). Starting a New Game while
-     old sector files exist can accidentally merge old state (pre-cleared
-     Control Points or missing Ahti/Override prompts).
-   - Fix: Always back up & clear old savegame-slot-* files before clicking New Game.
-2. Vanished "Interact" Prompt (My Brother's Keeper / Pump Station / Control Points):
-   - Caused by unbound Interact keybind resetting silently. Reset Controls to
-     Default in Options to restore prompts immediately without losing progress.
-3. AWE Dr. Hartman "Lights Already On" / Astral Plane / Take Control Checkpoints:
-   - Always use the generated P-Core launchers on Intel 12th-14th Gen / Core Ultra
-     CPUs to prevent Ashtray Maze & Foundation Astral Plane E-core freezes.
-   - If a mission trigger softlocks (AWE elevator or Hartman switches), verify
-     game files in Steam/Epic/GOG and reload the chapter from Mission Select, or
-     back up your save folder periodically before starting late-game missions.
+     old sector files exist can carry over pre-cleared Control Points or skip
+     Ahti/Override prompts. Always back up & clear old savegame-slot-* files
+     before clicking New Game.
+8. Vanished "Interact" Prompt (My Brother's Keeper / Pump Station / Control Points):
+   - Caused by Interact keybind resetting silently. Reset Controls to Default
+     in Options to restore prompts immediately without losing progress.
 ================================================================================

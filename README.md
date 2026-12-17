@@ -17,13 +17,13 @@ Engineered to resolve **black screens (`LiveKernelEvent 1b8`)**, **blurry/muddy 
    * **Hardware-Aware Audit:** Automatically detects **true 64-bit GPU VRAM**, **DPI-independent physical display resolution & refresh rate (Hz)**, **Windows HDR state**, and **Intel hybrid P-cores vs E-cores**.
    * **Preset Selection:** Pick **`[1] Smooth Playback & Max FPS`** (recommended for laptops, overlay recording, and stutter-free gameplay) or choose Pure DX11, Balanced, High/RT, or any exact preset manually.
    * **Automatic Backups:** Saves a permanent backup of your original `renderer.ini` in `backups\` and `<GameFolder>\_control_fixes_backups\` before making any changes.
-   * **P-Core Affinity Launchers:** Generates clean launchers (`launchers\` + optional Desktop shortcuts) that automatically pin Intel hybrid CPUs to Performance cores.
+   * **Steam-Unified P-Core & API Launch (Zero Extra Shortcuts):** For Steam users, builds an exact `%command%` option (`cmd /c start "" /b /wait /affinity <HEX> %command% -dx12`), copies it to Clipboard (or syncs cleanly into Steam when closed), and keeps **ONLY your original `Control Ultimate Edition` Steam shortcut** (standalone `launchers\` remain for Epic/GOG users).
 3. **Recommended for DX12 & 1+ Hour Session Stability:** Double-click **`3-Apply Windows Stability Tweaks (Admin).bat`** to cleanly & reversibly apply:
    * Disable **Control Flow Guard (CFG)** strictly for `Control_DX12.exe` and `Control_DX11.exe` (does *not* weaken OS-wide CFG).
    * Optionally disable **Windows Multiplane Overlay (MPO)** (`OverlayTestMode = 5`) to eliminate `LiveKernelEvent 1b8` display blackouts on affected Windows 10/11 setups.
    * Optionally enable **10-Second GPU TDR Timeout Guard** (`TdrDelay = 10`, `TdrDdiDelay = 10`) to prevent `0x887A0006` (`DXGI_ERROR_DEVICE_HUNG`) crashes during heavy late-game encounters (*Anchor*, *Former*, *Mold-1*, *Ashtray Maze*) or long capture sessions.
    * Optionally disable **Xbox Game Bar / GameDVR Capture** & exclude the Control folder from **Windows Defender** real-time scans (plus detect active **Nahimic Audio injector** hooks) to eliminate `CoherentGTCore.dll` (`0xc0000005`) overlay crashes and `.rmdp` streaming stalls.
-4. **In Steam / Launcher:** Right-click *Control Ultimate Edition* → **Properties → General → Launch Options**, and enter **`-dx12`** (or **`-dx11`** for min-spec / non-RTX / DX11 fallback) as printed by the toolkit.
+4. **In Steam (or Epic/GOG):** If Steam was open, paste the copied Launch Options line (`Ctrl+V`, e.g., `cmd /c start "" /b /wait /affinity <HEX> %command% -dx12` on Hybrid CPUs or `-dx12` / `-dx11` on standard CPUs) into *Control Ultimate Edition* → **Properties → General → Launch Options** (and launch from your original Steam icon!).
 
 To undo all changes completely at any time, double-click **`2-Restore Original Settings.bat`**.
 
@@ -39,7 +39,7 @@ To undo all changes completely at any time, double-click **`2-Restore Original S
 | **Blurry / muddy textures on Low or DX12** | Stock Low preset zeroes `m_eTextureResolution`, `m_eLodDetail`, and `m_eTextureFilteringQuality`. Meanwhile, **DX12** on 4–6 GB VRAM collapses its texture streaming pool if pushed to High/Ultra. | Uses balanced presets instead of broken `0`s: **Medium (`1`) Textures + 16x-tier filtering (`2`) on 6 GB DX12** (prevents VRAM pool collapse) or **High (`2`) on DX11**. |
 | **Ghosting, bright/dark silhouette aura, hair fizzle & foggy edge halos** | `m_eVolumeLightQuality: 0` (coarse 3D fog grid) + `m_ePostProcessQuality: 0` (low-res edge filtering) + `720p` CNN disocclusion trails, **OR** sub-1440p Transformer hair-dither fizzle (`m_bDLSSLegacyModel: false` at `<1440p`), **OR** NVIDIA App Global **DLSS Override (`Latest` / Preset M)** oversharpening ringing + Film Grain / Motion Blur. | Uses **Medium Volumetrics (`1`)** + **High Post-Processing (`1`)** + **Ultra LOD (`2`)** + **High Shadow Filtering (`1`)**; auto-selects **83.3% (`1600x900` at 1080p) CNN (`m_bDLSSLegacyModel: true`)** at 1080p (zero hair fizzle) and native **Transformer (`false`)** at 1440p/4K (`>=7.5 GB`); disables Grain/Blur/DoF and checks NVIDIA DLSS Override. |
 | **DX12 micro-stutters, long-session `0x887A0006` & combat hitches** | Windows **Control Flow Guard (CFG)** validation overhead + default **2s TDR GPU timeout** during heavy physics/capture + Windows Defender real-time `.rmdp` scans + 120–240 Hz VSync step-down drops. | Disables **CFG** *strictly* for `Control_DX12.exe` / `Control_DX11.exe`, sets reversible **10s TDR Guard (`TdrDelay=10`)**, adds optional **Defender folder exclusion**, disables `GameDVR` / detects **Nahimic**, and disables in-game VSync (`m_eVSync: 0`). |
-| **Random crashes on Intel Hybrid CPUs** | Northlight engine (`rl_rmdwin10_f.dll`) thread scheduling conflicts when Windows moves threads onto Efficiency (E) cores. | Included launchers query Win32 CPU topology dynamically and apply **P-Core-only Processor Affinity** automatically on launch. |
+| **Random crashes on Intel Hybrid CPUs** | Northlight engine (`rl_rmdwin10_f.dll`) thread scheduling conflicts when Windows moves threads onto Efficiency (E) cores (*Ashtray Maze* / *Foundation*). | Uses Steam Launch Options (`cmd /c start "" /b /wait /affinity <HEX> %command% -dx12`) so your **original Steam shortcut** pins P-cores automatically with zero extra shortcuts (`launchers\` for Epic/GOG). |
 
 ---
 
@@ -71,7 +71,7 @@ To undo all changes completely at any time, double-click **`2-Restore Original S
   * **RTX 40 / 50 Series (`4070–5090`):** Always cap FPS at or below monitor refresh rate (`60–240 FPS`) to prevent Northlight 300+ FPS physics/stutter anomalies.
   * **AMD Radeon (`RX 580–9070`) & Intel Arc (`A750/A770/B580`):** Menu `[5]` checks Windows **HAGS (`HwSchMode`)** — disable HAGS if AMD Adrenalin driver timeouts occur, verify **Resizable BAR (ReBAR)** is enabled in BIOS on Intel Arc for DX12, and prefer `-dx11` (`SmoothPerf_DX11`) if DX12 stutters or degrades textures.
   * **Ultrawide (`21:9` / `32:9`), High-Refresh & Audio/Controller Hygiene:** All scaled presets preserve native aspect ratios with 8-px alignment (v1.30+ supports `21:9` natively; `32:9` is flagged for community HUD/aspect mods). Set Windows audio output to **24-bit, 48000 Hz** (not `192000 Hz`) if audio crackles, and cap high-polling mice (`<= 1000 Hz`) / check Steam Input if camera pan stutters.
-  * **Intel Hybrid CPUs (`12th/13th/14th Gen / Core Ultra`):** Keep BIOS microcode updated and launch using the generated P-core launchers.
+  * **Intel Hybrid CPUs (`12th/13th/14th Gen / Core Ultra`):** Keep BIOS microcode updated and apply the toolkit's `/affinity <HEX> %command%` Launch Option so your original Steam icon pins P-cores automatically.
 
 ---
 
@@ -83,7 +83,12 @@ To undo all changes completely at any time, double-click **`2-Restore Original S
    * **Max Frame Rate:** Cap cleanly (e.g., `60 FPS` for cool laptop temps / video recording headroom, or `<= monitor Hz`).
    * **Anisotropic Filtering & Shader Cache:** `16x` AF; Global **Shader Cache Size = `10 GB` or `Unlimited`** so sector transitions never evict shaders; *Prefer Maximum Performance* (per-game profile; keep laptops plugged into AC).
 4. **Hybrid Laptops & Defender/TDR Guard:** Run **`3-Apply Windows Stability Tweaks (Admin).bat`** for **10s TDR Guard** + **Defender Control Folder Exclusion** + **MPO Fix (`OverlayTestMode = 5`)**, and avoid **Automatic Display Switching** (`Optimus` or `Dedicated GPU Only` instead).
-5. **AMD / Intel Arc / Audio / Cutscene Jaw & Progression FAQ:** Check Windows **HAGS (`HwSchMode`)** for AMD timeouts, enable **ReBAR** for Intel Arc, switch audio to **48 kHz** for crackle, cap high-polling mice (`<= 1000 Hz`), back up save files (`userdata\<id>\870780\remote` or `Saved Games\Remedy\Control`) before starting a New Game to avoid sector-carryover softlocks, and read [`what really cause of this and what are fixed.txt`](what%20really%20cause%20of%20this%20and%20what%20are%20fixed.txt) for dialogue jaw (`ep100-000-generic.bin`) details.
+5. **AMD / Intel Arc / Gameplay Bugs, Audio & Save-Softlock FAQ:**
+   * **AMD & Intel Arc:** Check Windows **HAGS (`HwSchMode`)** for AMD timeouts and enable **ReBAR** in BIOS on Intel Arc for DX12.
+   * **Blank Map / Unrendered Geometry:** Open Fast Travel at any Control Point and wait 3–5s for sub-map geometry; `Borderless (1)` + Defender Exclusion prevent streaming drops.
+   * **Physics / Launch Jitter & Falling Through Floors:** Keep FPS capped `<= monitor Hz` (`60 FPS` laptop/capture) + P-Core pinning (`%command% /affinity`).
+   * **Missing Dialogue Voices / Crackle / Cursor Freeze:** Set Windows Sound to **24-bit, 48000 Hz**, pause `NahimicService` via Script #3, disable **Steam Input** if cursor/dialogue locks, keep mouse polling `<= 1000 Hz`.
+   * **Boss / Save Softlocks & Cutscene Jaw FAQ:** Back up `userdata\<id>\870780\remote` before starting a New Game (prevents sector carryover), reset Controls if *Interact* disappears, check [`what really cause of this and what are fixed.txt`](what%20really%20cause%20of%20this%20and%20what%20are%20fixed.txt) for boss resets & baked `ep100-000-generic.bin` dialogue jaw details.
 
 ---
 
