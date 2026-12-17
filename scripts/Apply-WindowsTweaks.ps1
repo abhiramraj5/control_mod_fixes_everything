@@ -162,9 +162,30 @@ if ($Restore) {
                 Write-Host "[!] Could not remove Defender exclusion: $($_.Exception.Message)" -ForegroundColor Yellow
             }
         }
+        $cfaJson = $null
+        try { $cfaJson = (Get-ItemProperty $backupPath -Name 'DefenderAllowedApps' -ErrorAction Stop).DefenderAllowedApps } catch {}
+        if ($cfaJson -and (Get-Command Remove-MpPreference -ErrorAction SilentlyContinue)) {
+            try {
+                foreach ($appExe in ($cfaJson | ConvertFrom-Json)) {
+                    Remove-MpPreference -ControlledFolderAccessAllowedApplications $appExe -ErrorAction SilentlyContinue
+                }
+                Write-Host "[OK] Restored Controlled Folder Access allowed-app defaults." -ForegroundColor Green
+            } catch {}
+        }
+        $pausedJson = $null
+        try { $pausedJson = (Get-ItemProperty $backupPath -Name 'PausedAudioServices' -ErrorAction Stop).PausedAudioServices } catch {}
+        if ($pausedJson) {
+            try {
+                foreach ($entry in ($pausedJson | ConvertFrom-Json)) {
+                    Set-Service -Name $entry.Name -StartupType $entry.StartType -ErrorAction SilentlyContinue
+                    if ($entry.StartType -eq 'Automatic') { Start-Service -Name $entry.Name -ErrorAction SilentlyContinue }
+                    Write-Host "[OK] Restored $($entry.Name) startup type to $($entry.StartType)." -ForegroundColor Green
+                }
+            } catch {}
+        }
         $nahStart = $null
         try { $nahStart = (Get-ItemProperty $backupPath -Name 'NahimicServiceStart' -ErrorAction Stop).NahimicServiceStart } catch {}
-        if ($nahStart) {
+        if ($nahStart -and (-not $pausedJson)) {
             try {
                 Set-Service -Name 'NahimicService' -StartupType $nahStart -ErrorAction Stop
                 if ($nahStart -eq 'Automatic') { Start-Service -Name 'NahimicService' -ErrorAction SilentlyContinue }
@@ -263,64 +284,105 @@ if ($applyDvr) {
     Write-Host "[Skipped] Xbox Game Bar / GameDVR left unchanged." -ForegroundColor Gray
 }
 
-# 5. Optional Windows Defender Exclusion for Control Install Folder
+# 5. Optional Windows Defender Exclusion + Controlled Folder Access Save-Guard
 if ($InstallDir -and (Get-Command Add-MpPreference -ErrorAction SilentlyContinue)) {
     $applyDef = $AutoApplyAll
     if (-not $AutoApplyAll) {
         Write-Host ""
-        Write-Host "[Step 5] Windows Defender Streaming Stall Guard:" -ForegroundColor Yellow
-        Write-Host "  Adds ONLY '$InstallDir' to Windows Defender exclusions so real-time AV scans"
-        Write-Host "  do not stall massive 40+ GB .rmdp sector archives during transitions."
-        $ansDef = Read-Host "  Add Control folder exclusion? [Y/N]"
+        Write-Host "[Step 5] Windows Defender Streaming & Controlled Folder Access Guard:" -ForegroundColor Yellow
+        Write-Host "  Excludes ONLY '$InstallDir' so real-time scans do not stall 40+ GB .rmdp sectors,"
+        Write-Host "  and allows Control EXEs through Controlled Folder Access (prevents blocked saves)."
+        $ansDef = Read-Host "  Apply Windows Defender folder & save protection guard? [Y/N]"
         $applyDef = ($ansDef -match '^[Yy]')
     }
     if ($applyDef) {
         try {
+            $normDir = $InstallDir.TrimEnd('\')
             $already = $false
+            $mp = $null
             try {
                 $mp = Get-MpPreference -ErrorAction Stop
-                if ($mp.ExclusionPath -and ($mp.ExclusionPath -contains $InstallDir)) { $already = $true }
+                if ($mp.ExclusionPath) {
+                    $already = @($mp.ExclusionPath | Where-Object { $_.TrimEnd('\') -ieq $normDir }).Count -gt 0
+                }
             } catch {}
             if (-not $already) {
-                Add-MpPreference -ExclusionPath $InstallDir -ErrorAction Stop
+                Add-MpPreference -ExclusionPath $normDir -ErrorAction Stop
                 if (-not (Test-Path $backupPath)) { New-Item -Path $backupPath -Force | Out-Null }
                 $hasDef = Get-ItemProperty $backupPath -Name 'DefenderExcludedPath' -ErrorAction SilentlyContinue
                 if ($null -eq $hasDef) {
-                    New-ItemProperty -Path $backupPath -Name DefenderExcludedPath -Value $InstallDir -PropertyType String -Force | Out-Null
+                    New-ItemProperty -Path $backupPath -Name DefenderExcludedPath -Value $normDir -PropertyType String -Force | Out-Null
                 }
             }
             Write-Host "[OK] Windows Defender exclusion active for Control folder." -ForegroundColor Green
+
+            if ($mp -and ($mp.EnableControlledFolderAccess -in @(1, 2))) {
+                $addedApps = @()
+                foreach ($exeName in @('Control_DX12.exe', 'Control_DX11.exe', 'Control.exe')) {
+                    $exeFull = Join-Path $normDir $exeName
+                    if ((Test-Path $exeFull) -and (-not ($mp.ControlledFolderAccessAllowedApplications -contains $exeFull))) {
+                        Add-MpPreference -ControlledFolderAccessAllowedApplications $exeFull -ErrorAction SilentlyContinue
+                        $addedApps += $exeFull
+                    }
+                }
+                if ($addedApps.Count -gt 0) {
+                    New-ItemProperty -Path $backupPath -Name DefenderAllowedApps -Value ($addedApps | ConvertTo-Json -Compress) -PropertyType String -Force | Out-Null
+                    Write-Host "[OK] Whitelisted Control executables under Controlled Folder Access." -ForegroundColor Green
+                }
+            }
         } catch {
-            Write-Host "[!] Could not add Defender exclusion: $($_.Exception.Message)" -ForegroundColor Yellow
+            Write-Host "[!] Windows Defender is managed by a third-party Antivirus or policy ($($_.Exception.Message))." -ForegroundColor Yellow
+            Write-Host "    If using Bitdefender / Kaspersky / Norton / Avast / Malwarebytes, manually exclude '$InstallDir'." -ForegroundColor Gray
         }
     } else {
         Write-Host "[Skipped] Windows Defender exclusions left unchanged." -ForegroundColor Gray
     }
 }
 
-# 6. Optional Interactive Check for Nahimic Audio Injector Service (known DX12 crash/memory leak risk)
-$nahSvc = Get-Service -Name 'NahimicService' -ErrorAction SilentlyContinue
-if ($nahSvc -and $nahSvc.Status -eq 'Running' -and (-not $AutoApplyAll)) {
+# 6. Optional Brand-Agnostic Audio Injector Service Check (OEM Nahimic, ASUS Sonic Studio, A-Volute)
+$injectorRules = @(
+    @{ Pattern='^(NahimicService|Nahimic.*)$'; Vendor='Nahimic / A-Volute Audio Injector (MSI/ASRock/OEM)' },
+    @{ Pattern='^(SS3Svc|SSUService|AsusAudioService).*$'; Vendor='ASUS Sonic Studio / Audio Injector' }
+)
+$runningAudioSvcs = @()
+foreach ($svc in (Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' })) {
+    foreach ($r in $injectorRules) {
+        if ($svc.Name -match $r.Pattern) {
+            if (@($runningAudioSvcs | Where-Object { $_.Name -eq $svc.Name }).Count -eq 0) {
+                $runningAudioSvcs += [PSCustomObject]@{ Name=$svc.Name; StartType=[string]$svc.StartType; Vendor=$r.Vendor }
+            }
+            break
+        }
+    }
+}
+
+if ($runningAudioSvcs.Count -gt 0 -and (-not $AutoApplyAll)) {
     Write-Host ""
-    Write-Host "[Step 6] Nahimic Audio Injector Detected (NahimicService is Running):" -ForegroundColor Yellow
-    Write-Host "  Nahimic/A-Volute audio injectors hook DX12 processes and can trigger delayed crashes"
-    Write-Host "  in multi-hour Control sessions. Standard Realtek speakers continue working if paused."
-    $ansNah = Read-Host "  Temporarily stop & set NahimicService to Manual (reversible on Restore)? [Y/N]"
-    if ($ansNah -match '^[Yy]') {
+    Write-Host "[Step 6] Third-Party Audio Injector Service(s) Detected:" -ForegroundColor Yellow
+    foreach ($rs in $runningAudioSvcs) { Write-Host "  - $($rs.Name) ($($rs.Vendor))" -ForegroundColor White }
+    Write-Host "  OEM audio injectors hook DX12 processes and can trigger delayed crashes in long sessions."
+    Write-Host "  Standard Windows/Realtek speakers continue working normally when paused."
+    $ansAud = Read-Host "  Temporarily stop & set these service(s) to Manual (reversible on Restore)? [Y/N]"
+    if ($ansAud -match '^[Yy]') {
         try {
             if (-not (Test-Path $backupPath)) { New-Item -Path $backupPath -Force | Out-Null }
-            $hasNah = Get-ItemProperty $backupPath -Name 'NahimicServiceStart' -ErrorAction SilentlyContinue
-            if ($null -eq $hasNah) {
-                New-ItemProperty -Path $backupPath -Name NahimicServiceStart -Value ([string]$nahSvc.StartType) -PropertyType String -Force | Out-Null
+            $savedList = @()
+            $hasPaused = Get-ItemProperty $backupPath -Name 'PausedAudioServices' -ErrorAction SilentlyContinue
+            if ($hasPaused) { $savedList = @($hasPaused.PausedAudioServices | ConvertFrom-Json) }
+            foreach ($rs in $runningAudioSvcs) {
+                if (@($savedList | Where-Object { $_.Name -eq $rs.Name }).Count -eq 0) {
+                    $savedList += [PSCustomObject]@{ Name=$rs.Name; StartType=$rs.StartType }
+                }
+                Stop-Service -Name $rs.Name -Force -ErrorAction SilentlyContinue
+                Set-Service -Name $rs.Name -StartupType Manual -ErrorAction SilentlyContinue
+                Write-Host "[OK] Paused $($rs.Name) & set to Manual (restores cleanly on Restore)." -ForegroundColor Green
             }
-            Stop-Service -Name 'NahimicService' -Force -ErrorAction SilentlyContinue
-            Set-Service -Name 'NahimicService' -StartupType Manual -ErrorAction Stop
-            Write-Host "[OK] Paused NahimicService & set to Manual (restores cleanly on Restore)." -ForegroundColor Green
+            New-ItemProperty -Path $backupPath -Name PausedAudioServices -Value ($savedList | ConvertTo-Json -Compress) -PropertyType String -Force | Out-Null
         } catch {
-            Write-Host "[!] Could not modify NahimicService: $($_.Exception.Message)" -ForegroundColor Yellow
+            Write-Host "[!] Could not modify audio injector service(s): $($_.Exception.Message)" -ForegroundColor Yellow
         }
     } else {
-        Write-Host "[Skipped] NahimicService left running." -ForegroundColor Gray
+        Write-Host "[Skipped] Audio injector service(s) left running." -ForegroundColor Gray
     }
 }
 

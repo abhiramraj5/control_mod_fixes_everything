@@ -420,23 +420,83 @@ function Get-HardwareProfile {
         $gameDvrEnabled = ($gcsVal -eq 1 -or $capVal -eq 1)
     } catch {}
 
-    $nahSvc = Get-Service -Name 'NahimicService' -ErrorAction SilentlyContinue
-    $nahimicRunning = ($null -ne $nahSvc -and $nahSvc.Status -eq 'Running')
+    $audioInjectorServices = @()
+    foreach ($svc in (Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Status -eq 'Running' })) {
+        if ($svc.Name -match '^(Nahimic.*|SS3Svc.*|SSUService|AsusAudioService|AVolute.*)$') {
+            $audioInjectorServices += $svc.Name
+        }
+    }
+    $nahimicRunning = ($audioInjectorServices -contains 'NahimicService')
 
     $activeOverlays = @()
     try {
         $procs = Get-Process -ErrorAction SilentlyContinue | Select-Object -ExpandProperty ProcessName -Unique
         foreach ($rule in @(
             @{ P='NVIDIA Overlay'; L='NVIDIA Overlay (Alt+Z)' },
+            @{ P='AMDRSServ'; L='AMD Software Overlay' },
             @{ P='GameBar'; L='Xbox Game Bar' },
             @{ P='Discord'; L='Discord' },
             @{ P='RTSS'; L='RivaTuner (RTSS)' },
+            @{ P='RivaTunerStatisticsServer'; L='RivaTuner (RTSS)' },
+            @{ P='MSIAfterburner'; L='MSI Afterburner' },
+            @{ P='RazerCortex'; L='Razer Cortex' },
+            @{ P='RazerSynapse3'; L='Razer Synapse' },
+            @{ P='Overwolf'; L='Overwolf' },
+            @{ P='Medal'; L='Medal.tv' },
+            @{ P='obs64'; L='OBS Studio' },
+            @{ P='bdcam'; L='Bandicam' },
             @{ P='wallpaper32'; L='Wallpaper Engine' },
             @{ P='wallpaper64'; L='Wallpaper Engine' },
-            @{ P='Nahimic3'; L='Nahimic Injector' }
+            @{ P='Nahimic3'; L='Nahimic Injector' },
+            @{ P='NahimicSvc64'; L='Nahimic Injector' },
+            @{ P='SonicStudio3'; L='ASUS Sonic Studio' },
+            @{ P='SS3Svc64'; L='ASUS Sonic Studio' },
+            @{ P='SteelSeriesGG'; L='SteelSeries GG / Sonar' }
         )) {
             if ($procs -contains $rule.P -and ($activeOverlays -notcontains $rule.L)) {
                 $activeOverlays += $rule.L
+            }
+        }
+    } catch {}
+
+    $winVerLabel = 'Windows'
+    try {
+        $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
+        if ($cv) {
+            $winMaj = if ([int]$cv.CurrentBuild -ge 22000) { 'Windows 11' } else { 'Windows 10' }
+            $winVerLabel = "$winMaj $($cv.DisplayVersion) (Build $($cv.CurrentBuild))"
+        }
+    } catch {}
+
+    $pageFileMB = -1
+    try {
+        $pf = Get-CimInstance Win32_PageFileUsage -ErrorAction SilentlyContinue
+        if ($pf) { $pageFileMB = [int](($pf | Measure-Object AllocatedBaseSize -Sum).Sum) }
+        else { $pageFileMB = 0 }
+    } catch {}
+
+    $vcRuntimeOk = (Test-Path "$env:SystemRoot\System32\vcruntime140.dll") -and (Test-Path "$env:SystemRoot\System32\vcruntime140_1.dll") -and (Test-Path "$env:SystemRoot\System32\msvcp140.dll")
+
+    $powerPlanName = 'Unknown'
+    try {
+        $psOut = & powercfg /getactivescheme 2>$null
+        if ($psOut -match '\(([^)]+)\)\s*$') { $powerPlanName = $Matches[1] }
+    } catch {}
+
+    $win11AutoHdrOn = $false
+    try {
+        $ugp = (Get-ItemProperty 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' -Name 'DirectXUserGlobalSettings' -ErrorAction SilentlyContinue).DirectXUserGlobalSettings
+        if ($ugp -and $ugp -match 'AutoHDREnable=1') { $win11AutoHdrOn = $true }
+    } catch {}
+
+    $oneDriveConflict = $false
+    try {
+        if ($env:OneDrive) {
+            $sf = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders' -ErrorAction SilentlyContinue
+            $docsDir = [string]$sf.Personal
+            $savedDir = [string]$sf.'{4C5C32FF-BB9D-43b0-B5B4-2D72E54EAAA4}'
+            if (($docsDir -and $docsDir -like "$($env:OneDrive)*") -or ($savedDir -and $savedDir -like "$($env:OneDrive)*")) {
+                $oneDriveConflict = $true
             }
         }
     } catch {}
@@ -452,30 +512,37 @@ function Get-HardwareProfile {
     } catch {}
 
     return [PSCustomObject]@{
-        CpuName         = if ($cpu) { [string]$cpu.Name } else { 'Unknown CPU' }
-        CpuCores        = if ($cpu) { [int]$cpu.NumberOfCores } else { 4 }
-        CpuThreads      = if ($cpu) { [int]$cpu.NumberOfLogicalProcessors } else { 4 }
-        IsHybridCpu     = $isHybridCpu
-        PCoreMask       = $pCoreMask
-        RamGB           = $ramGB
-        PrimaryGpu      = $primaryGpu
-        AllGpus         = $gpus
-        IsHybridLaptop  = $isHybridLaptop
-        ScreenWidth     = $screen.Width
-        ScreenHeight    = $screen.Height
-        ScreenHz        = $screen.Hz
-        AspectRatio     = $aspect
-        IsUltrawide     = ($aspect -ge 2.2)
-        WindowsHdrOn    = $hdrOn
-        HagsEnabled     = $hagsEnabled
-        TdrDelaySec     = $tdrDelaySec
-        GameDvrEnabled  = $gameDvrEnabled
-        NahimicRunning  = $nahimicRunning
-        ActiveOverlays  = $activeOverlays
-        MpoDisabled     = ($mpoVal -eq 5)
-        CfgDx12State    = $cfgDx12
-        CfgDx11State    = $cfgDx11
-        NvDrs           = $nvDrs
+        WindowsVersion        = $winVerLabel
+        CpuName               = if ($cpu) { [string]$cpu.Name } else { 'Unknown CPU' }
+        CpuCores              = if ($cpu) { [int]$cpu.NumberOfCores } else { 4 }
+        CpuThreads            = if ($cpu) { [int]$cpu.NumberOfLogicalProcessors } else { 4 }
+        IsHybridCpu           = $isHybridCpu
+        PCoreMask             = $pCoreMask
+        RamGB                 = $ramGB
+        PageFileMB            = $pageFileMB
+        VcRuntimeOk           = $vcRuntimeOk
+        PowerPlanName         = $powerPlanName
+        Win11AutoHdrOn        = $win11AutoHdrOn
+        OneDriveDocsConflict  = $oneDriveConflict
+        PrimaryGpu            = $primaryGpu
+        AllGpus               = $gpus
+        IsHybridLaptop        = $isHybridLaptop
+        ScreenWidth           = $screen.Width
+        ScreenHeight          = $screen.Height
+        ScreenHz              = $screen.Hz
+        AspectRatio           = $aspect
+        IsUltrawide           = ($aspect -ge 2.2)
+        WindowsHdrOn          = $hdrOn
+        HagsEnabled           = $hagsEnabled
+        TdrDelaySec           = $tdrDelaySec
+        GameDvrEnabled        = $gameDvrEnabled
+        NahimicRunning        = $nahimicRunning
+        AudioInjectorServices = $audioInjectorServices
+        ActiveOverlays        = $activeOverlays
+        MpoDisabled           = ($mpoVal -eq 5)
+        CfgDx12State          = $cfgDx12
+        CfgDx11State          = $cfgDx11
+        NvDrs                 = $nvDrs
     }
 }
 
@@ -589,7 +656,7 @@ function Get-SteamLaunchOptionStatus {
                 if ($blk -match '"LaunchOptions"\s+"((?:\\.|[^"\\])*)"') {
                     $result.LaunchOptions = ($Matches[1] -replace '\\"', '"')
                 }
-                if ($blk -match '"OverlayAppEnable"\s+"0"' -or $blk -match '"DisableOverlay"\s+"1"') {
+                if ($raw -match '"EnableGameOverlay"\s+"0"' -or $blk -match '"OverlayAppEnable"\s+"0"' -or $blk -match '"DisableOverlay"\s+"1"') {
                     $result.SteamOverlayDisabled = $true
                 }
             }
@@ -621,6 +688,63 @@ function Remove-DuplicateDesktopShortcuts {
         }
     } catch {}
     return $removed
+}
+
+function Set-WindowsHighPerfGpuPreference {
+    param([string]$InstallDir)
+    $regPath = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+    $backupFile = Join-Path $BackupRoot 'gpu_prefs_backup.json'
+    if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+    New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null
+
+    $backup = @{}
+    if (Test-Path $backupFile) {
+        try {
+            $parsed = Get-Content $backupFile -Raw | ConvertFrom-Json
+            foreach ($p in $parsed.PSObject.Properties) { $backup[$p.Name] = $p.Value }
+        } catch {}
+    }
+
+    $updated = @()
+    foreach ($exeName in @('Control_DX12.exe', 'Control_DX11.exe')) {
+        $exePath = Join-Path $InstallDir $exeName
+        if (-not (Test-Path $exePath)) { continue }
+        $cur = $null
+        try { $cur = (Get-ItemProperty $regPath -Name $exePath -ErrorAction Stop).$exePath } catch {}
+        if (-not $backup.ContainsKey($exePath)) {
+            $backup[$exePath] = if ($null -eq $cur) { '__ABSENT__' } else { [string]$cur }
+        }
+        $curStr = if ($null -eq $cur) { '' } else { [string]$cur }
+        $newStr = if ($curStr -match 'GpuPreference=\d+') {
+            [regex]::Replace($curStr, 'GpuPreference=\d+', 'GpuPreference=2')
+        } else {
+            ($curStr.TrimEnd(';') + $(if ($curStr) { ';GpuPreference=2;' } else { 'GpuPreference=2;' }))
+        }
+        if ($newStr -ne $curStr) {
+            New-ItemProperty -Path $regPath -Name $exePath -Value $newStr -PropertyType String -Force | Out-Null
+            $updated += $exeName
+        }
+    }
+    [System.IO.File]::WriteAllText($backupFile, ($backup | ConvertTo-Json -Depth 3), (New-Object System.Text.UTF8Encoding($false)))
+    return $updated
+}
+
+function Restore-WindowsGpuPreference {
+    $regPath = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+    $backupFile = Join-Path $BackupRoot 'gpu_prefs_backup.json'
+    if (-not (Test-Path $backupFile) -or -not (Test-Path $regPath)) { return }
+    try {
+        $parsed = Get-Content $backupFile -Raw | ConvertFrom-Json
+        foreach ($p in $parsed.PSObject.Properties) {
+            if ($p.Value -eq '__ABSENT__') {
+                Remove-ItemProperty -Path $regPath -Name $p.Name -ErrorAction SilentlyContinue
+            } else {
+                New-ItemProperty -Path $regPath -Name $p.Name -Value ([string]$p.Value) -PropertyType String -Force | Out-Null
+            }
+        }
+        Remove-Item $backupFile -Force -ErrorAction SilentlyContinue
+        Write-Host "[OK] Restored Windows High-Performance GPU preferences." -ForegroundColor Green
+    } catch {}
 }
 
 function Update-VdfStringKeyInBlock {
@@ -1131,6 +1255,63 @@ function Clear-StaleLsaoCache {
     return $removed
 }
 
+function Set-WindowsHighPerfGpuPreference {
+    param([string]$InstallDir)
+    $regPath = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+    $backupFile = Join-Path $BackupRoot 'gpu_prefs_backup.json'
+    if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
+    New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null
+
+    $backup = @{}
+    if (Test-Path $backupFile) {
+        try {
+            $parsed = Get-Content $backupFile -Raw | ConvertFrom-Json
+            foreach ($p in $parsed.PSObject.Properties) { $backup[$p.Name] = $p.Value }
+        } catch {}
+    }
+
+    $updated = @()
+    foreach ($exeName in @('Control_DX12.exe', 'Control_DX11.exe')) {
+        $exePath = Join-Path $InstallDir $exeName
+        if (-not (Test-Path $exePath)) { continue }
+        $cur = $null
+        try { $cur = (Get-ItemProperty $regPath -Name $exePath -ErrorAction Stop).$exePath } catch {}
+        if (-not $backup.ContainsKey($exePath)) {
+            $backup[$exePath] = if ($null -eq $cur) { '__ABSENT__' } else { [string]$cur }
+        }
+        $curStr = if ($null -eq $cur) { '' } else { [string]$cur }
+        $newStr = if ($curStr -match 'GpuPreference=\d+') {
+            [regex]::Replace($curStr, 'GpuPreference=\d+', 'GpuPreference=2')
+        } else {
+            ($curStr.TrimEnd(';') + $(if ($curStr) { ';GpuPreference=2;' } else { 'GpuPreference=2;' }))
+        }
+        if ($newStr -ne $curStr) {
+            New-ItemProperty -Path $regPath -Name $exePath -Value $newStr -PropertyType String -Force | Out-Null
+            $updated += $exeName
+        }
+    }
+    [System.IO.File]::WriteAllText($backupFile, ($backup | ConvertTo-Json -Depth 3), (New-Object System.Text.UTF8Encoding($false)))
+    return $updated
+}
+
+function Restore-WindowsGpuPreference {
+    $regPath = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
+    $backupFile = Join-Path $BackupRoot 'gpu_prefs_backup.json'
+    if (-not (Test-Path $backupFile) -or -not (Test-Path $regPath)) { return }
+    try {
+        $parsed = Get-Content $backupFile -Raw | ConvertFrom-Json
+        foreach ($p in $parsed.PSObject.Properties) {
+            if ($p.Value -eq '__ABSENT__') {
+                Remove-ItemProperty -Path $regPath -Name $p.Name -ErrorAction SilentlyContinue
+            } else {
+                New-ItemProperty -Path $regPath -Name $p.Name -Value ([string]$p.Value) -PropertyType String -Force | Out-Null
+            }
+        }
+        Remove-Item $backupFile -Force -ErrorAction SilentlyContinue
+        Write-Host "[OK] Restored Windows High-Performance GPU preferences." -ForegroundColor Green
+    } catch {}
+}
+
 function New-OptimizedLaunchers {
     param([string]$InstallDir, $Hw, [switch]$DesktopShortcuts)
     New-Item -ItemType Directory -Force -Path $LaunchersDir | Out-Null
@@ -1355,15 +1536,32 @@ function Write-DiagnosticReport {
     if ($Hw.GameDvrEnabled) {
         $warnings += "[!] Xbox Game Bar / GameDVR Capture is ON: background capture hooks can collide with NVIDIA/Steam overlays and cause CoherentGTCore.dll (0xc0000005) crashes. Disable via Script #3 or Windows Gaming settings."
     }
-    if ($Hw.NahimicRunning) {
-        $warnings += "[!] Nahimic Audio Injector (NahimicService) is RUNNING: A-Volute/Nahimic hooks are a known cause of delayed DX12/CoherentGTCore crashes in long sessions. Script #3 can safely pause it while Realtek speakers stay working."
+    if ($Hw.AudioInjectorServices -and $Hw.AudioInjectorServices.Count -gt 0) {
+        $warnings += "[!] Audio Injector Service(s) RUNNING ($($Hw.AudioInjectorServices -join ', ')): OEM Nahimic/Sonic Studio hooks can crash DX12/CoherentGTCore in long sessions. Script #3 can safely pause them while speakers continue working."
     }
-    if ($Hw.ActiveOverlays -and ($Hw.ActiveOverlays -contains 'RivaTuner (RTSS)' -or $Hw.ActiveOverlays -contains 'Discord' -or $Hw.ActiveOverlays -contains 'Wallpaper Engine')) {
-        $warnings += "[i] Background hooks/VRAM consumers running ($($Hw.ActiveOverlays -join ', ')): Keep only ONE overlay active and pause Wallpaper Engine during 1+ hour sessions."
+    $badHooks = @($Hw.ActiveOverlays | Where-Object { $_ -ne 'NVIDIA Overlay (Alt+Z)' -and $_ -ne 'AMD Software Overlay' })
+    if ($badHooks.Count -gt 0) {
+        $warnings += "[i] Third-party hooks/overlays running ($($badHooks -join ', ')): Close extra overlays, RTSS, Razer Cortex, Overwolf, OBS hooks, and Wallpaper Engine during 1+ hour sessions."
+    }
+    if (-not $Hw.VcRuntimeOk) {
+        $warnings += "[!] Missing VC++ x64 Runtime (vcruntime140_1.dll / vcruntime140.dll): Run VC_redist.x64.exe inside your Control folder to prevent CheckCDLL.dll launch crashes."
+    }
+    if ($Hw.PageFileMB -eq 0 -or ($Hw.PageFileMB -gt 0 -and $Hw.PageFileMB -lt 4096 -and $Hw.RamGB -le 18)) {
+        $warnings += "[!] Low or disabled Windows Pagefile ($($Hw.PageFileMB) MB): Control DX12 long sessions can crash OOM. Set Virtual Memory -> 'Automatically manage paging file size for all drives'."
+    }
+    if ($Hw.PowerPlanName -match 'Power saver') {
+        $warnings += "[!] Windows Power Plan is set to '$($Hw.PowerPlanName)': Switch to 'Balanced' or 'High performance' on AC power to stop micro-stutters and TDR timeouts."
+    }
+    if ($Hw.Win11AutoHdrOn -and (-not $Hw.WindowsHdrOn)) {
+        $warnings += "[i] Windows 11 Auto HDR setting is enabled globally while SDR is active: Control v1.30+ handles HDR natively via m_eAllowHDR."
+    }
+    if ($Hw.OneDriveDocsConflict) {
+        $warnings += "[i] OneDrive sync overlaps Documents / Saved Games: Pause OneDrive syncing during long sessions if saves fail to write or stutter."
     }
 
     $backupShown = if ($BackupFile) { $BackupFile } else { 'Fresh install (no prior renderer.ini existed)' }
     $ovList = if ($Hw.ActiveOverlays -and $Hw.ActiveOverlays.Count -gt 0) { ($Hw.ActiveOverlays -join ', ') } else { 'None detected' }
+    $audList = if ($Hw.AudioInjectorServices -and $Hw.AudioInjectorServices.Count -gt 0) { ($Hw.AudioInjectorServices -join ', ') } else { 'None Running' }
 
     $report = @"
 CONTROL ULTIMATE EDITION - UNIVERSAL FIX DIAGNOSTIC REPORT
@@ -1375,10 +1573,11 @@ GAME INSTALLATION:
   Backup File: $backupShown
 
 SYSTEM HARDWARE:
+  OS         : $($Hw.WindowsVersion) | Power Plan: $($Hw.PowerPlanName)
   CPU        : $($Hw.CpuName) ($($Hw.CpuCores)C / $($Hw.CpuThreads)T) | Hybrid P/E: $($Hw.IsHybridCpu) (P-Core Mask: $($Hw.PCoreMask))
-  RAM        : $($Hw.RamGB) GB
-  Display    : $($Hw.ScreenWidth)x$($Hw.ScreenHeight) @ $($Hw.ScreenHz)Hz (Aspect: $($Hw.AspectRatio), Ultrawide: $($Hw.IsUltrawide)) | Windows HDR: $($Hw.WindowsHdrOn)
-  Hybrid MUX : $($Hw.IsHybridLaptop) | Windows HAGS: $($Hw.HagsEnabled)
+  RAM / Page : $($Hw.RamGB) GB RAM | Pagefile: $($Hw.PageFileMB) MB | VC++ x64 OK: $($Hw.VcRuntimeOk)
+  Display    : $($Hw.ScreenWidth)x$($Hw.ScreenHeight) @ $($Hw.ScreenHz)Hz (Aspect: $($Hw.AspectRatio), Ultrawide: $($Hw.IsUltrawide)) | HDR: $($Hw.WindowsHdrOn) (Win11 AutoHDR: $($Hw.Win11AutoHdrOn))
+  Hybrid MUX : $($Hw.IsHybridLaptop) | Windows HAGS: $($Hw.HagsEnabled) | OneDrive Sync Conflict: $($Hw.OneDriveDocsConflict)
 GPUs:
 $gpuLines
 
@@ -1393,7 +1592,7 @@ WINDOWS STABILITY STATUS:
   Windows MPO Disabled     : $($Hw.MpoDisabled) (OverlayTestMode=5 helps prevent 1b8 black screens)
   GPU TDR Timeout Guard    : $($Hw.TdrDelaySec)s (Recommended: 10s for heavy DX12 scenes & capture)
   Xbox Game Bar / GameDVR  : $(if ($Hw.GameDvrEnabled) { 'ON (Risk: disable for single-overlay safety)' } else { 'OFF (Safe)' })
-  Nahimic Injector Service : $(if ($Hw.NahimicRunning) { 'RUNNING (Monitor/pause if 1h+ CTDs occur)' } else { 'Stopped / Not Present' })
+  Audio Injector Services  : $audList
   Steam Overlay Disabled   : $($SteamOpt.SteamOverlayDisabled)
   Active Overlay/Hook Procs: $ovList
 
@@ -1430,6 +1629,7 @@ function Invoke-Restore {
         Write-Host "[!] No original renderer.ini backup found." -ForegroundColor Yellow
     }
 
+    Restore-WindowsGpuPreference
     $removedLnks = Remove-DuplicateDesktopShortcuts
     foreach ($r in $removedLnks) { Write-Host "[OK] Removed extra desktop shortcut: $r" -ForegroundColor Green }
 
@@ -1596,6 +1796,10 @@ $meta = Get-PresetMeta -PresetName $chosenPreset -Hw $hw
 $backupFile = Backup-RendererIni -InstallDir $installDir
 $updatedIni = Update-RendererIni -InstallDir $installDir -Updates $meta.Settings
 $removedLsao = Clear-StaleLsaoCache -InstallDir $installDir -RenderW $meta.Settings.m_iRenderResolutionX -RenderH $meta.Settings.m_iRenderResolutionY
+$gpuBound = @()
+if ($hw.IsHybridLaptop) {
+    $gpuBound = Set-WindowsHighPerfGpuPreference -InstallDir $installDir
+}
 
 $removedShortcuts = @()
 if ($build.StoreType -ne 'Steam' -or $CreateDesktopShortcuts) {
@@ -1647,6 +1851,9 @@ if ($removedLsao -and $removedLsao.Count -gt 0) {
 if ($removedShortcuts -and $removedShortcuts.Count -gt 0) {
     Write-Host "Cleaned Icons  : Removed duplicate Desktop shortcut(s) ($($removedShortcuts -join ', '))" -ForegroundColor Gray
 }
+if ($gpuBound -and $gpuBound.Count -gt 0) {
+    Write-Host "High-Perf GPU  : Bound $($gpuBound -join ', ') strictly to discrete GPU (GpuPreference=2)" -ForegroundColor Gray
+}
 if ($build.StoreType -ne 'Steam' -or $CreateDesktopShortcuts) {
     Write-Host "Launchers Ready: $LaunchersDir" -ForegroundColor Gray
 }
@@ -1662,6 +1869,7 @@ if ($build.StoreType -eq 'Steam') {
         Write-Host "  In Steam -> Right-click Control -> Properties -> General -> Launch Options," -ForegroundColor Yellow
         Write-Host "  paste this exact line:" -ForegroundColor Yellow
         Write-Host "    $recSteamCmd" -ForegroundColor White
+        Write-Host "  (What this does: runs Steam's original %command% with $($meta.RecommendedApi) and locks your CPU's Performance cores automatically - zero extra EXEs or shortcuts!)" -ForegroundColor Gray
         if ($copiedClipboard) { Write-Host "  [Copied to your Windows Clipboard automatically - just press Ctrl+V!]" -ForegroundColor Green }
         Write-Host "  (Current Steam Launch Options: '$($steamOpt.LaunchOptions)')" -ForegroundColor Gray
     }
@@ -1676,12 +1884,12 @@ if ($hw.NvDrs -and $hw.NvDrs.Available -and $hw.NvDrs.GlobalDlssOverride -and $h
     Write-Host "  In NVIDIA App -> Graphics -> Control -> DLSS Override - Model Presets," -ForegroundColor White
     Write-Host "  set it to 'Use the 3D application setting' (or Preset K) to stop white/black edge halos!" -ForegroundColor White
 }
-if ($hw.TdrDelaySec -lt 8 -or $hw.GameDvrEnabled -or $hw.NahimicRunning) {
+if ($hw.TdrDelaySec -lt 8 -or $hw.GameDvrEnabled -or ($hw.AudioInjectorServices -and $hw.AudioInjectorServices.Count -gt 0)) {
     Write-Host ""
     Write-Host "LONG-SESSION STABILITY WARNINGS:" -ForegroundColor Yellow
     if ($hw.TdrDelaySec -lt 8) { Write-Host "  - GPU TDR timeout is $($hw.TdrDelaySec)s (recommend 10s via Script #3 to prevent 0x887A0006 resets)" -ForegroundColor Yellow }
     if ($hw.GameDvrEnabled) { Write-Host "  - Xbox Game Bar / GameDVR is ON (disable via Script #3 to avoid CoherentGTCore.dll crashes)" -ForegroundColor Yellow }
-    if ($hw.NahimicRunning) { Write-Host "  - NahimicService injector is RUNNING (optional reversible pause in Script #3)" -ForegroundColor Yellow }
+    if ($hw.AudioInjectorServices -and $hw.AudioInjectorServices.Count -gt 0) { Write-Host "  - Audio injector service(s) RUNNING: $($hw.AudioInjectorServices -join ', ') (optional reversible pause in Script #3)" -ForegroundColor Yellow }
 }
 if ($Mode -eq 'Menu') {
     $runWin = Read-Host "`nAlso apply Windows Stability Tweaks (CFG Off, MPO, 10s TDR, GameDVR Off, Defender)? (Admin UAC) [Y/N]"

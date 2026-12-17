@@ -22,7 +22,7 @@ Engineered to resolve **black screens (`LiveKernelEvent 1b8`)**, **blurry/muddy 
    * Disable **Control Flow Guard (CFG)** strictly for `Control_DX12.exe` and `Control_DX11.exe` (does *not* weaken OS-wide CFG).
    * Optionally disable **Windows Multiplane Overlay (MPO)** (`OverlayTestMode = 5`) to eliminate `LiveKernelEvent 1b8` display blackouts on affected Windows 10/11 setups.
    * Optionally enable **10-Second GPU TDR Timeout Guard** (`TdrDelay = 10`, `TdrDdiDelay = 10`) to prevent `0x887A0006` (`DXGI_ERROR_DEVICE_HUNG`) crashes during heavy late-game encounters (*Anchor*, *Former*, *Mold-1*, *Ashtray Maze*) or long capture sessions.
-   * Optionally disable **Xbox Game Bar / GameDVR Capture** & exclude the Control folder from **Windows Defender** real-time scans (plus detect active **Nahimic Audio injector** hooks) to eliminate `CoherentGTCore.dll` (`0xc0000005`) overlay crashes and `.rmdp` streaming stalls.
+   * Optionally disable **Xbox Game Bar / GameDVR Capture**, exclude the Control folder from **Windows Defender** + **Controlled Folder Access**, and pause detected **Nahimic / ASUS Sonic Studio audio injectors** across all PC brands to prevent `CoherentGTCore.dll` (`0xc0000005`) crashes, blocked saves, and `.rmdp` stalls.
 4. **In Steam (or Epic/GOG):** If Steam was open, paste the copied Launch Options line (`Ctrl+V`, e.g., `cmd /c start "" /b /wait /affinity <HEX> %command% -dx12` on Hybrid CPUs or `-dx12` / `-dx11` on standard CPUs) into *Control Ultimate Edition* → **Properties → General → Launch Options** (and launch from your original Steam icon!).
 
 To undo all changes completely at any time, double-click **`2-Restore Original Settings.bat`**.
@@ -77,8 +77,8 @@ To undo all changes completely at any time, double-click **`2-Restore Original S
 
 ## Overlay & Long-Session Stability Checklist
 
-1. **Single Overlay & Injector Rule:** Keep **Xbox Game Bar (`GameDVR`) OFF** (handled by Script #3), disable **Steam Overlay** when using **NVIDIA Alt+Z** / Discord, close **RTSS / Wallpaper Engine**, and monitor/pause **NahimicService** if multi-hour `CoherentGTCore.dll` (`0xc0000005`) crashes occur.
-2. **Borderless (`1`) + Accurate HDR (`m_eAllowHDR`):** Already set by this pack so toggling overlays does not trigger display mode resets.
+1. **Single Overlay & Multi-Brand Injector Rule:** Keep **Xbox Game Bar (`GameDVR`) OFF** (handled by Script #3), disable **Steam Overlay** when using **NVIDIA Alt+Z** / AMD recording, close **RTSS / Afterburner / Discord Overlay / Razer Cortex / Overwolf / OBS hooks / Wallpaper Engine**, and let Script #3 pause **Nahimic / ASUS Sonic Studio** injectors if running (`CoherentGTCore.dll` `0xc0000005` protection).
+2. **Windows 10/11 Virtual Memory, Controlled Folder Access, VC++ & GPU Lock:** Toolkit audits **Windows Pagefile** (never disable virtual memory), **VC++ x64 Runtime (`VC_redist.x64.exe`)**, **OneDrive save sync conflicts**, **Win11 AutoHDR**, and locks **Hybrid Dual-GPU laptops** strictly to Discrete **High Performance GPU (`GpuPreference=2`)**.
 3. **GPU Driver Settings (`Control_DX12.exe` / `Control_DX11.exe`):**
    * **Max Frame Rate:** Cap cleanly (e.g., `60 FPS` for cool laptop temps / video recording headroom, or `<= monitor Hz`).
    * **Anisotropic Filtering & Shader Cache:** `16x` AF; Global **Shader Cache Size = `10 GB` or `Unlimited`** so sector transitions never evict shaders; *Prefer Maximum Performance* (per-game profile; keep laptops plugged into AC).
