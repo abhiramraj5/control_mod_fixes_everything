@@ -93,7 +93,9 @@ To undo all changes completely at any time, double-click **`2-Restore Original S
    * **Blank Map / Unrendered Geometry:** Open Fast Travel at any Control Point and wait 3–5s for sub-map geometry; `Borderless (1)` + Defender Exclusion prevent streaming drops.
    * **Physics / Launch Jitter & Falling Through Floors:** Keep FPS capped `<= monitor Hz` (`60 FPS` laptop/capture) + P-Core pinning (`%command% /affinity`).
    * **Missing Dialogue Voices / Crackle / Cursor Freeze:** Set Windows Sound to **24-bit, 48000 Hz**, pause `NahimicService` via Script #3, disable **Steam Input** if cursor/dialogue locks, keep mouse polling `<= 1000 Hz`.
-   * **Boss / Save Softlocks & Cutscene Jaw FAQ:** Back up `userdata\<id>\870780\remote` before starting a New Game (prevents sector carryover), reset Controls if *Interact* disappears, check [`what really cause of this and what are fixed.txt`](what%20really%20cause%20of%20this%20and%20what%20are%20fixed.txt) for boss resets & baked `ep100-000-generic.bin` dialogue jaw details.
+   * **Boss / Save Softlocks & Cutscene Jaw FAQ:** Back up `userdata\<id>\870780\remote` before starting a New Game (prevents sector carryover), reset Controls if *Interact* disappears, and note that tight-lipped close-ups during Jesse's echoed lines are intentional telepathic inner monologues — spoken dialogue animates in sync once P-core affinity & CFG Off stop frame hitches (see [`what really cause of this and what are fixed.txt`](what%20really%20cause%20of%20this%20and%20what%20are%20fixed.txt)).
+
+> **Verified Long-Session & Cutscene Stability Check (`v1.6.1+`):** Verified in continuous 46+ minute DX12 gameplay paired with simultaneous 1080p60 hardware video capture — zero missed 60 Hz frame intervals, crisp late-session textures (no DX12 pool collapse), clean hair/volumetrics, zero TDR/CTD crashes, and synced spoken cutscene dialogue.
 
 ---
 

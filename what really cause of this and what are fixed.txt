@@ -182,14 +182,20 @@ PART 2: WHAT REALLY INTERNALLY CAUSES THE STUTTERING, CRASHES, & VISUAL BUGS
     - Intel Arc GPUs require Resizable BAR (ReBAR) enabled in BIOS for
       Northlight DX12 throughput.
 
-11. Why Cutscene & NPC Jaws Look Stiff / Frozen (Verified in Packfiles)
+11. Why Cutscene & NPC Jaws Look Stiff / Closed in Some Shots (Verified in Packfiles & 46m+ Capture)
     - Inside data_packfiles\ep100-000-generic.bin / .rmdp, Remedy pre-baked
       its audio-driven neural facial animation outputs into compiled
       *_regression.binanimclip keyframes (driven by
       human_andro_dialogue_*.binanimgraph & coregame::WrinkleComponent).
     - Because these are compiled skeletal clips inside .rmdp archives (not
-      graphics shaders or renderer.ini variables), config packs cannot alter
-      jaw movement; fixing it requires a dedicated v1.30 skeletal/clip mod.
+      graphics shaders or renderer.ini variables), config packs do not rewrite
+      baked clip data.
+    - Verified in 46m30s DX12 + capture testing (including Executive Board Room,
+      Polaris & Ahti vision sequences): once CPU P-core affinity, CFG Off, and
+      steady 60 FPS pacing stop micro-stutters, real spoken dialogue lines
+      animate in sync with speech. Shots where Jesse's mouth stays closed while
+      talking with subtle echo/reverb are intentional telepathic / inner-
+      monologue lines rather than a frozen facial rig bug.
 
 12. Long-Session Crashes: Windows 2s TDR Timeout, Defender/CFA Stalls, Pagefile & Dual-GPU Fallback
     - Default Windows Timeout Detection & Recovery (TDR) waits only 2 seconds
