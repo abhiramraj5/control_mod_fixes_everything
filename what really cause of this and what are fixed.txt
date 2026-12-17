@@ -245,11 +245,14 @@ PART 3: WHAT control_mod_fixes_everything ACTUALLY FIXES (FOREGROUND & BACKGROUN
     * Scans & offers reversible Manual pause for running Nahimic / ASUS Sonic
       Studio OEM audio injector services.
 - Steam-Unified Launch Integration (Zero Duplicate Desktop Shortcuts):
-    * Computes the exact P-Core hex affinity mask and sets/copies
+    * On Intel Hybrid P+E CPUs (12th Gen+ / Core Ultra) ONLY: computes the exact
+      P-Core hex affinity mask and sets/copies
       "cmd /c start \"\" /b /wait /affinity <HEX> %command% -dx12" for Steam
-      (updating localconfig.vdf safely with backup when Steam is closed, or
-      removing leftover duplicate .lnk Desktop shortcuts so ONLY your original
-      Control Ultimate Edition Steam shortcut stays on Desktop).
+      (updating localconfig.vdf safely when Steam is closed). On AMD Ryzen and
+      non-hybrid Intel CPUs (11th Gen or older), `/affinity` is NOT needed and
+      the toolkit sets plain `-dx12` or `-dx11` so all CPU cores stay active.
+    * Automatically removes leftover duplicate .lnk Desktop shortcuts so ONLY
+      your original Control Ultimate Edition Steam shortcut remains.
     * Epic Games / GOG installs generate standalone launchers\ instead.
 - 1-Click Full Uninstall & Public-Share Cleaner:
     * 2-Restore Original Settings.bat restores original renderer.ini, clears
