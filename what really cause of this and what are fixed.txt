@@ -63,9 +63,27 @@ PART 2: WHAT REALLY INTERNALLY CAUSES THE STUTTERING, CRASHES, & VISUAL BUGS
      m_eTextureFilteringQuality=0, and m_eLodDetail=0, intentionally locking
      textures blurry and causing visible geometry pop-in.
    - Fix: Medium Textures (1) + High Texture Filtering (2) + Medium LOD (1) on
-     6 GB DX12 keeps VRAM comfortably below the collapse threshold while keeping
-     surfaces sharp; High Textures (2) work safely on 6 GB+ DX11 because DX11
-     does not suffer from the same DX12 pool collapse.
+     6 GB DX12 reduces baseline VRAM pressure; HOWEVER, fast-travel loading
+     spikes or concurrent capture can STILL momentarily push DXGI free VRAM
+     under 64 MB!
+   - v1.7.0 PERMANENT DX12 POOL-COLLAPSE FIX (Zero-ReShade iphlpapi.dll):
+     Disassembly of renderer_rmdwin10_f.dll (Build 0.0.518.2177, documented by
+     Gabarsolon/texture-streaming-fixes, MIT License) proves DX12's
+     TextureResourceStreamManager::update() runs:
+         pool = (1 - usage/budget) * original + usage/budget * MinPoolSizeMB (100)
+     whenever (budget - usage) drops under "Reduce Pool Size After Free VRAM < MB"
+     (64 MB) — slamming the texture pool down to ~100 MB (or negative!) and
+     NEVER growing it back until Texture Resolution is manually changed.
+     TextureResource::adjustMipBias() then adds +0.1 mip blur per update up to
+     10.0 mips, making puzzle symbols, signs, uniforms, and faces unreadable!
+     v1.7.0 ships optional open-source ControlTexturePoolGuard (iphlpapi.dll,
+     source in src\, zero ReShade/overlay hooks, zero game EXE/DLL edits),
+     which calls rl_rmdwin10_f.dll's exported d::BaseTweakable::getTweakable()
+     to auto-hold a safe VRAM-based pool floor (4GB->1024 MB, 6GB->1536 MB,
+     8GB->2048 MB, 12GB+->3072 MB) and lock the one-way shrink OFF at the floor
+     while logging live VRAM/pool/blur telemetry to ControlTexturePoolGuard.log.
+     High Textures (2) work safely on 6 GB+ DX11 because renderer_rmdwin7_f.dll
+     has no pool-shrink code.
 
 3. Windows MPO + m_eAllowHDR=1 on SDR Screens + Fullscreen Mode -> Black Screens
    - Stock renderer.ini in Control v1.30+ (objectVersion: 22) frequently ships
@@ -261,9 +279,10 @@ PART 3: WHAT control_mod_fixes_everything ACTUALLY FIXES (FOREGROUND & BACKGROUN
       your original Control Ultimate Edition Steam shortcut remains.
     * Epic Games / GOG installs generate standalone launchers\ instead.
 - 1-Click Full Uninstall & Public-Share Cleaner:
-    * 2-Restore Original Settings.bat restores original renderer.ini, clears
-      toolkit Steam LaunchOptions / Overlay overrides cleanly, and reverts CFG,
-      MPO, TDR, GameDVR, Defender & Nahimic changes.
+    * 2-Restore Original Settings.bat restores original renderer.ini, removes
+      ControlTexturePoolGuard (iphlpapi.dll + INI/log) if ours is installed,
+      clears toolkit Steam LaunchOptions / Overlay overrides cleanly, and
+      reverts CFG, MPO, TDR, GameDVR, Defender & Nahimic changes.
     * Menu Option [4] deletes backups\, launchers\, and DIAGNOSTIC_REPORT.txt
       (and .gitignore blocks them automatically) so the folder stays clean for
       Nexus Mods & GitHub publishing.

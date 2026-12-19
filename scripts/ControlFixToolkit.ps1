@@ -1615,6 +1615,51 @@ GPU OVERLAY, GAMEPLAY BUGS & SAVE SAFETY CHECKLIST:
     [System.IO.File]::WriteAllText($ReportPath, $report, (New-Object System.Text.UTF8Encoding($false)))
 }
 
+function Test-IsOurPoolGuardDll {
+    param([string]$DllPath)
+    if (-not (Test-Path -LiteralPath $DllPath)) { return $false }
+    try {
+        $bytes = [System.IO.File]::ReadAllBytes($DllPath)
+        $text = [System.Text.Encoding]::ASCII.GetString($bytes)
+        return $text.Contains('ControlTexturePoolGuard')
+    } catch { return $false }
+}
+
+function Install-TexturePoolGuard {
+    param([string]$InstallDir)
+    $srcDir = Join-Path $PackageRoot 'optional\texture_pool_guard'
+    $srcDll = Join-Path $srcDir 'iphlpapi.dll'
+    $srcIni = Join-Path $srcDir 'ControlTexturePoolGuard.ini'
+    if (-not $InstallDir -or -not (Test-Path -LiteralPath $srcDll)) { return $false }
+    $dstDll = Join-Path $InstallDir 'iphlpapi.dll'
+    $dstIni = Join-Path $InstallDir 'ControlTexturePoolGuard.ini'
+    if ((Test-Path -LiteralPath $dstDll) -and (-not (Test-IsOurPoolGuardDll -DllPath $dstDll))) {
+        Write-Host "[!] Existing third-party iphlpapi.dll detected in game folder; skipping Texture Pool Guard to avoid conflicts." -ForegroundColor Yellow
+        return $false
+    }
+    Copy-Item -LiteralPath $srcDll -Destination $dstDll -Force
+    if ((Test-Path -LiteralPath $srcIni) -and (-not (Test-Path -LiteralPath $dstIni))) {
+        Copy-Item -LiteralPath $srcIni -Destination $dstIni -Force
+    }
+    return $true
+}
+
+function Remove-TexturePoolGuard {
+    param([string]$InstallDir)
+    if (-not $InstallDir) { return $false }
+    $dstDll = Join-Path $InstallDir 'iphlpapi.dll'
+    $removed = $false
+    if (Test-IsOurPoolGuardDll -DllPath $dstDll) {
+        Remove-Item -LiteralPath $dstDll -Force -ErrorAction SilentlyContinue
+        $removed = $true
+        foreach ($extra in @('ControlTexturePoolGuard.ini', 'ControlTexturePoolGuard.log')) {
+            $ep = Join-Path $InstallDir $extra
+            if (Test-Path -LiteralPath $ep) { Remove-Item -LiteralPath $ep -Force -ErrorAction SilentlyContinue }
+        }
+    }
+    return $removed
+}
+
 function Invoke-Restore {
     param([string]$InstallDir)
     Write-Banner "Restore Original Control Settings"
@@ -1627,6 +1672,10 @@ function Invoke-Restore {
         Write-Host "[OK] Restored original renderer.ini to $InstallDir" -ForegroundColor Green
     } else {
         Write-Host "[!] No original renderer.ini backup found." -ForegroundColor Yellow
+    }
+
+    if (Remove-TexturePoolGuard -InstallDir $InstallDir) {
+        Write-Host "[OK] Removed ControlTexturePoolGuard (iphlpapi.dll + INI/log)." -ForegroundColor Green
     }
 
     Restore-WindowsGpuPreference
@@ -1801,6 +1850,23 @@ if ($hw.IsHybridLaptop) {
     $gpuBound = Set-WindowsHighPerfGpuPreference -InstallDir $installDir
 }
 
+$poolGuardInstalled = $false
+$poolGuardSrc = Join-Path $PackageRoot 'optional\texture_pool_guard\iphlpapi.dll'
+if ($meta.RecommendedApi -eq '-dx12' -and (Test-Path -LiteralPath $poolGuardSrc)) {
+    if ($Mode -eq 'Menu') {
+        Write-Host ""
+        Write-Host "DX12 Texture Pool Guard (Zero-ReShade Fix for Blurry Fast-Travel / Puzzle Textures):" -ForegroundColor Cyan
+        Write-Host "  Prevents Control's DX12 renderer from collapsing its texture pool to ~100 MB (clay textures)" -ForegroundColor Gray
+        Write-Host "  by auto-holding a safe VRAM floor (4GB->1024, 6GB->1536, 8GB->2048, 12GB+->3072 MB) via iphlpapi.dll." -ForegroundColor Gray
+        $pgAns = Read-Host "  Install DX12 Texture Pool Guard (recommended)? [Y/N] (Enter = Y)"
+        if ([string]::IsNullOrWhiteSpace($pgAns) -or $pgAns -match '^[Yy]') {
+            $poolGuardInstalled = Install-TexturePoolGuard -InstallDir $installDir
+        }
+    } else {
+        $poolGuardInstalled = Install-TexturePoolGuard -InstallDir $installDir
+    }
+}
+
 $removedShortcuts = @()
 if ($build.StoreType -ne 'Steam' -or $CreateDesktopShortcuts) {
     New-OptimizedLaunchers -InstallDir $installDir -Hw $hw -DesktopShortcuts:$CreateDesktopShortcuts
@@ -1853,6 +1919,9 @@ if ($removedShortcuts -and $removedShortcuts.Count -gt 0) {
 }
 if ($gpuBound -and $gpuBound.Count -gt 0) {
     Write-Host "High-Perf GPU  : Bound $($gpuBound -join ', ') strictly to discrete GPU (GpuPreference=2)" -ForegroundColor Gray
+}
+if ($poolGuardInstalled) {
+    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard (iphlpapi.dll + ControlTexturePoolGuard.ini)" -ForegroundColor Green
 }
 if ($build.StoreType -ne 'Steam' -or $CreateDesktopShortcuts) {
     Write-Host "Launchers Ready: $LaunchersDir" -ForegroundColor Gray
