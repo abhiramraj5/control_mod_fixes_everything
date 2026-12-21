@@ -19,7 +19,7 @@ Write-Host "[1/3] Generating iphlpapi.dll proxy stubs..." -ForegroundColor Cyan
 & python (Join-Path $PSScriptRoot 'gen_iphlpapi_proxy.py') $GenDir
 if ($LASTEXITCODE -ne 0) { throw "Proxy stub generation failed" }
 
-Write-Host "[2/3] Compiling iphlpapi.dll (ControlTexturePoolGuard v1.1.0)..." -ForegroundColor Cyan
+Write-Host "[2/3] Compiling iphlpapi.dll (ControlTexturePoolGuard v1.1.1)..." -ForegroundColor Cyan
 $objStub = Join-Path $env:TEMP 'iphlpapi_stubs.o'
 $outDll  = Join-Path $OutDir 'iphlpapi.dll'
 $defFile = Join-Path $GenDir 'iphlpapi.def'

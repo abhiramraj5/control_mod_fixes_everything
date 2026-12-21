@@ -171,6 +171,10 @@ Config load_config() {
     c.enabled = GetPrivateProfileIntW(L"PoolGuard", L"Enabled", 1, g_ini_path) != 0;
     c.enable_in_dx11 = GetPrivateProfileIntW(L"PoolGuard", L"EnableInDX11", 0, g_ini_path) != 0;
     c.min_pool_mb = static_cast<int32_t>(GetPrivateProfileIntW(L"PoolGuard", L"MinPoolMB", -1, g_ini_path));
+    if (c.min_pool_mb < -1)
+        c.min_pool_mb = -1;
+    else if (c.min_pool_mb > 0 && c.min_pool_mb < 256)
+        c.min_pool_mb = 256;
     wchar_t buf[64] = {};
     GetPrivateProfileStringW(L"PoolGuard", L"BiasLimit", L"-1", buf, 64, g_ini_path);
     wchar_t *endp = nullptr;
@@ -291,7 +295,7 @@ DWORD WINAPI worker_main(LPVOID) {
     }
     DeleteFileW(g_log_path);
     Config cfg = load_config();
-    log_line("ControlTexturePoolGuard v1.1.0 attached to %ls (Enabled=%d MinPoolMB=%d BiasLimit=%.2f EnableInDX11=%d)",
+    log_line("ControlTexturePoolGuard v1.1.1 attached to %ls (Enabled=%d MinPoolMB=%d BiasLimit=%.2f EnableInDX11=%d)",
              exe_name, cfg.enabled ? 1 : 0, cfg.min_pool_mb, static_cast<double>(cfg.bias_limit),
              cfg.enable_in_dx11 ? 1 : 0);
 
@@ -394,6 +398,11 @@ DWORD WINAPI worker_main(LPVOID) {
     bool logged_vol_blur = false;
     DWORD last_stats_tick = GetTickCount();
     uintptr_t vol_blur_tw = reinterpret_cast<uintptr_t>(get_tweak("Volumetric Light:Enable Temporal Blur"));
+    if (vol_blur_tw) {
+        int32_t vb_ty = -1;
+        if (!read_mem(vol_blur_tw + kTweakType, vb_ty) || vb_ty != 0)
+            vol_blur_tw = 0;
+    }
 
     while (!g_stopping.load()) {
         int32_t pool = 0, min_pool = 0, shrink = 0;
@@ -522,7 +531,7 @@ bool load_real_iphlpapi() {
 
 } // namespace
 
-BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID) {
+BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID lpvReserved) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(hinst);
         if (!load_real_iphlpapi())
@@ -535,18 +544,22 @@ BOOL WINAPI DllMain(HINSTANCE hinst, DWORD reason, LPVOID) {
         g_stopping.store(true);
         if (g_stop_event)
             SetEvent(g_stop_event);
-        if (g_worker) {
-            WaitForSingleObject(g_worker, 1500);
-            CloseHandle(g_worker);
-            g_worker = nullptr;
-        }
-        if (g_stop_event) {
-            CloseHandle(g_stop_event);
-            g_stop_event = nullptr;
-        }
-        if (g_log_lock_init) {
-            DeleteCriticalSection(&g_log_lock);
-            g_log_lock_init = false;
+        // Only join worker and destroy synchronization primitives on explicit FreeLibrary (lpvReserved == nullptr).
+        // During process termination Windows may hold the loader lock or have already terminated worker threads.
+        if (lpvReserved == nullptr) {
+            if (g_worker) {
+                WaitForSingleObject(g_worker, 1500);
+                CloseHandle(g_worker);
+                g_worker = nullptr;
+            }
+            if (g_stop_event) {
+                CloseHandle(g_stop_event);
+                g_stop_event = nullptr;
+            }
+            if (g_log_lock_init) {
+                DeleteCriticalSection(&g_log_lock);
+                g_log_lock_init = false;
+            }
         }
     }
     return TRUE;

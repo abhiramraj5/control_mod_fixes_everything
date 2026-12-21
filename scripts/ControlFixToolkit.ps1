@@ -1564,6 +1564,9 @@ function Write-DiagnosticReport {
     }
     if ($Hw.SyncAdvice -and (-not $Hw.SyncAdvice.IsExact60Sync)) {
         $warnings += "[i] Monitor Refresh Sync ($($Hw.ScreenHz)Hz | Supported: $($Hw.SupportedHz -join ', ')Hz): $($Hw.SyncAdvice.Summary)"
+        if ($Hw.ActiveOverlays -contains 'NVIDIA Overlay (Alt+Z)') {
+            $warnings += "[i] NVIDIA Alt+Z Recording Tip: When capturing 60 FPS on a $($Hw.ScreenHz)Hz display, switch Windows Display Refresh to 60Hz or 120Hz (exact multiple of 60) and keep ShadowPlay Desktop Capture OFF unless recording the desktop to avoid minor Borderless capture hitches."
+        }
     }
     $warnings += "[i] Type B Black Screen Tip (3D world black while HUD/white outlines stay visible): Press ESC -> Options -> Display -> toggle 'Volumetric Lighting' to flush the fog buffer immediately without restarting. Keep GPU clocks at stock."
     $warnings += "[i] Texture Pool Guard Tip: On 8 GB system RAM, single-channel RAM, or 6 GB GPUs with Ray Tracing ON, set MinPoolMB=1024 (or 1280) inside ControlTexturePoolGuard.ini if paging hitches occur."
@@ -1620,7 +1623,7 @@ $($warnings -join "`r`n")
 
 GPU OVERLAY, GAMEPLAY BUGS & SAVE SAFETY CHECKLIST:
   1. Single Original Steam Shortcut: Use Launch Options '$recSteamCmd' so your original Steam Desktop icon / Play button pins P-cores and skips the DX popup automatically (no second shortcut needed).
-  2. Single Overlay Rule: Keep GameDVR OFF, Steam Overlay OFF when recording with NVIDIA Alt+Z, and close RTSS/Discord Overlays (prevents CoherentGTCore.dll 0xc0000005 crashes & dialogue cursor locks).
+  2. Single Overlay & Recording Rule: Keep GameDVR OFF, Steam Overlay OFF when recording with NVIDIA Alt+Z, keep ShadowPlay Desktop Capture OFF during games, match Windows refresh to 60Hz/120Hz when recording 60 FPS, and close RTSS/Discord Overlays (prevents CoherentGTCore.dll 0xc0000005 crashes & minor capture hitches).
   3. GPU Driver Control Panel -> Control_DX12.exe / Control_DX11.exe:
      - Max Frame Rate: Cap <= monitor Hz (60 FPS recommended on laptops/recording; prevents >120 FPS Telekinesis Launch & ragdoll physics jitter).
      - Anisotropic Filtering: 16x | Shader Cache Size (Global): 10 GB or Unlimited | Power: Prefer Max Perf.
@@ -1947,7 +1950,7 @@ if ($gpuBound -and $gpuBound.Count -gt 0) {
     Write-Host "High-Perf GPU  : Bound $($gpuBound -join ', ') strictly to discrete GPU (GpuPreference=2)" -ForegroundColor Gray
 }
 if ($poolGuardInstalled) {
-    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.1.0 (iphlpapi.dll + .ini; .prev.log rotation ON)" -ForegroundColor Green
+    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.1.1 (iphlpapi.dll + .ini; .prev.log rotation ON)" -ForegroundColor Green
 }
 if ($hw.SyncAdvice) {
     $syncColor = if ($hw.SyncAdvice.IsExact60Sync) { 'Green' } else { 'Yellow' }

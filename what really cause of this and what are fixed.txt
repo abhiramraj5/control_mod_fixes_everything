@@ -357,4 +357,25 @@ PART 4: KNOWN IN-GAME GAMEPLAY BUGS, PROGRESSION SOFTLOCKS & WORKAROUNDS
       .prev.log on launch, logs Volumetric Light:Enable Temporal Blur live,
       marks over-budget VRAM spikes (+X MB OVER BUDGET), and auto-seeds
       MinPoolMB=1024 on <=9 GB RAM PCs.
+12. v1.8.1 / PoolGuard v1.1.1 Shutdown Safety, Restore Precision & Capture Audit:
+    - Live v1.1.0 DX12 verification (30m + 7m sessions, peak 4610/5233 MB VRAM)
+      confirmed Volumetric Light:Enable Temporal Blur (runtime) = 0,
+      pool=1536 MB [min=1536, room] | bias=0.00 mips | missing=0, zero VRAM
+      over-budget samples, and zero new crash dumps (a single startup
+      AppHangTransient while renderer_active=0 self-recovered in seconds).
+    - Fixed DllMain DLL_PROCESS_DETACH loader-lock safety in PoolGuard v1.1.1:
+      only joins the worker thread / closes handles / deletes the critical
+      section when lpvReserved == nullptr (explicit FreeLibrary), avoiding up
+      to 1.5s shutdown stalls or deadlocks on process exit. Added bool type
+      validation before reading "Volumetric Light:Enable Temporal Blur" and
+      clamped invalid MinPoolMB INI typos (<-1 -> -1, 1..255 -> 256).
+    - Fixed Apply-WindowsTweaks.ps1 so OverlayTestMode is backed up before
+      overwrite (instead of blindly deleted on Restore) and ensured the backup
+      registry key exists before saving DefenderAllowedApps when Defender
+      exclusions were already present and earlier steps were skipped.
+    - Added explicit NVIDIA Alt+Z 60 FPS recording guidance to
+      DIAGNOSTIC_REPORT.txt: capturing 60 FPS in Borderless mode on a 144 Hz
+      panel (144/60 = 2.4 uneven pulldown) or with ShadowPlay Desktop Capture
+      ON causes minor capture frame-pacing glitches; switch display refresh to
+      60 Hz or 120 Hz and keep Desktop Capture OFF while playing.
 ================================================================================

@@ -141,7 +141,15 @@ if ($Restore) {
         Write-Host "[!] Set-ProcessMitigation cmdlet unavailable on this Windows build; skipping CFG reset." -ForegroundColor Yellow
     }
 
-    if (Test-Path $dwmPath) {
+    if (Test-Path $backupPath) {
+        $hasOverlayBak = Get-ItemProperty $backupPath -Name 'OverlayTestMode' -ErrorAction SilentlyContinue
+        if ($null -ne $hasOverlayBak) {
+            Restore-OriginalRegDword -BackupName 'OverlayTestMode' -TargetPath $dwmPath -TargetValueName 'OverlayTestMode' -DisplayLabel 'Dwm\OverlayTestMode'
+        } elseif (Test-Path $dwmPath) {
+            Remove-ItemProperty -Path $dwmPath -Name OverlayTestMode -ErrorAction SilentlyContinue
+            Write-Host "[OK] Removed OverlayTestMode (Windows MPO restored to default; reboot to apply)." -ForegroundColor Green
+        }
+    } elseif (Test-Path $dwmPath) {
         Remove-ItemProperty -Path $dwmPath -Name OverlayTestMode -ErrorAction SilentlyContinue
         Write-Host "[OK] Removed OverlayTestMode (Windows MPO restored to default; reboot to apply)." -ForegroundColor Green
     }
@@ -229,8 +237,9 @@ if (-not $AutoApplyAll) {
 }
 if ($applyMpo) {
     if (-not (Test-Path $dwmPath)) { New-Item -Path $dwmPath -Force | Out-Null }
+    Save-OriginalRegValue -BackupName 'OverlayTestMode' -SourcePath $dwmPath -SourceValueName 'OverlayTestMode'
     New-ItemProperty -Path $dwmPath -Name OverlayTestMode -Value 5 -PropertyType DWord -Force | Out-Null
-    Write-Host "[OK] Set HKLM:\SOFTWARE\Microsoft\Windows\Dwm\OverlayTestMode = 5." -ForegroundColor Green
+    Write-Host "[OK] Set HKLM:\SOFTWARE\Microsoft\Windows\Dwm\OverlayTestMode = 5 (previous value saved for Restore)." -ForegroundColor Green
 } else {
     Write-Host "[Skipped] Windows MPO left at default." -ForegroundColor Gray
 }
@@ -326,6 +335,7 @@ if ($InstallDir -and (Get-Command Add-MpPreference -ErrorAction SilentlyContinue
                     }
                 }
                 if ($addedApps.Count -gt 0) {
+                    if (-not (Test-Path $backupPath)) { New-Item -Path $backupPath -Force | Out-Null }
                     New-ItemProperty -Path $backupPath -Name DefenderAllowedApps -Value ($addedApps | ConvertTo-Json -Compress) -PropertyType String -Force | Out-Null
                     Write-Host "[OK] Whitelisted Control executables under Controlled Folder Access." -ForegroundColor Green
                 }
