@@ -330,4 +330,31 @@ PART 4: KNOWN IN-GAME GAMEPLAY BUGS, PROGRESSION SOFTLOCKS & WORKAROUNDS
 8. Vanished "Interact" Prompt (My Brother's Keeper / Pump Station / Control Points):
    - Caused by Interact keybind resetting silently. Reset Controls to Default
      in Options to restore prompts immediately without losing progress.
+9. Type B Black Screen (Shaded 3D World Black, HUD & White Outlines Visible):
+   - Distinct from Type A Windows MPO/HDR blackouts (where even the Pause menu
+     vanishes and Event Viewer logs LiveKernelEvent 1b8).
+   - Caused by Northlight volumetric fog NaN / Inf propagation inside
+     volumetriclight.obj and deferredlight_volume.obj (frequently seen in
+     The Foundation / Maintenance Restricted Area). Instant fix without
+     restarting: press ESC -> Options -> Display -> toggle Volumetric Lighting
+     (or resolution up/down and back) to flush the poisoned fog buffer. Keep
+     GPU clocks at stock; drop m_eVolumeLightQuality=0 if persistent.
+   - Note: danl12353231's Control-the-game-dx11-blackscreen-fix targets DX11
+     build 0.0.517.915; Steam v1.30+ (0.0.518.2177) has different shader hashes
+     and DX12 pc_dxil containers require dxil.dll validator signing.
+10. Native Flow-Graph Crash (rl_rmdwin10_f.dll + 0x73426, 0xC0000005):
+    - Verified in crash dump disassembly: r::FlowConnectionManager::getOutputPinInfo
+      reading an invalid IndirectedHandle during node/transition lookup. This
+      is an internal Remedy scripting bug, unrelated to ControlTexturePoolGuard
+      (getTweakable lives at +0x1DC950).
+11. Refresh-Rate Sync Math & ControlTexturePoolGuard v1.1.0 (v1.8.0 Upgrade):
+    - Fixed 144 Hz panels without VRR divide unevenly by 60 FPS (144/60=2.4),
+      causing 3:2 pulldown judder. Toolkit now enumerates all supported Hz at
+      native resolution via EnumDisplaySettingsW to recommend 60/120/240 Hz
+      exact divisors (or 72 FPS on fixed 144 Hz), warns on laptop battery power,
+      and enables low-cost SpotLights/Foliage polish in SmoothPerf presets.
+    - ControlTexturePoolGuard v1.1.0 rotates ControlTexturePoolGuard.log ->
+      .prev.log on launch, logs Volumetric Light:Enable Temporal Blur live,
+      marks over-budget VRAM spikes (+X MB OVER BUDGET), and auto-seeds
+      MinPoolMB=1024 on <=9 GB RAM PCs.
 ================================================================================

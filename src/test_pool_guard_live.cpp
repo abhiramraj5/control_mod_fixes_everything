@@ -21,6 +21,21 @@ int wmain(int argc, wchar_t **argv) {
     const bool dx11 = _wcsicmp(exe.c_str(), L"Control_DX11.exe") == 0;
     const wchar_t *suffix = dx11 ? L"_rmdwin7_f.dll" : L"_rmdwin10_f.dll";
 
+    // Seed a dummy previous log so we verify .prev.log rotation on startup
+    const std::wstring cur_log = here + L"ControlTexturePoolGuard.log";
+    const std::wstring prev_log = here + L"ControlTexturePoolGuard.prev.log";
+    DeleteFileW(prev_log.c_str());
+    if (!dx11) {
+        HANDLE hs = CreateFileW(cur_log.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (hs != INVALID_HANDLE_VALUE) {
+            const char *marker = "PREV_SESSION_MARKER\r\n";
+            DWORD wr = 0;
+            WriteFile(hs, marker, 21, &wr, nullptr);
+            CloseHandle(hs);
+        }
+    }
+
     // Preload our proxy iphlpapi.dll from the test dir BEFORE loading rl/renderer
     HMODULE proxy = LoadLibraryW((here + L"iphlpapi.dll").c_str());
     if (!proxy) {
@@ -95,6 +110,25 @@ int wmain(int argc, wchar_t **argv) {
     // Verify simulated fast-travel shrink attack: drop pool down to 80 MB & confirm PoolGuard snaps it back!
     int fail = 0;
     if (!dx11) {
+        if (GetFileAttributesW(prev_log.c_str()) == INVALID_FILE_ATTRIBUTES) {
+            std::printf("FAIL: ControlTexturePoolGuard.prev.log was not created\n");
+            fail = 1;
+        } else {
+            HANDLE hp = CreateFileW(prev_log.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                    OPEN_EXISTING, 0, nullptr);
+            char pbuf[64] = {};
+            DWORD pgot = 0;
+            if (hp != INVALID_HANDLE_VALUE) {
+                ReadFile(hp, pbuf, 63, &pgot, nullptr);
+                CloseHandle(hp);
+            }
+            if (std::string(pbuf).find("PREV_SESSION_MARKER") == std::string::npos) {
+                std::printf("FAIL: .prev.log missing prior session marker\n");
+                fail = 1;
+            } else {
+                std::printf("OK  .prev.log rotation PASSED\n");
+            }
+        }
         if (after != 1536 && after != 2048 && after != 3072 && after != 1024) {
             std::printf("FAIL: unexpected DX12 pool %llu MB\n", after);
             fail = 1;

@@ -71,6 +71,7 @@ CRITICAL_SECTION g_log_lock;
 bool g_log_lock_init = false;
 wchar_t g_ini_path[MAX_PATH] = {};
 wchar_t g_log_path[MAX_PATH] = {};
+wchar_t g_prev_log_path[MAX_PATH] = {};
 
 void log_line(const char *fmt, ...) {
     if (!g_log_path[0] || !g_log_lock_init)
@@ -133,6 +134,7 @@ void init_paths() {
         *(slash + 1) = L'\0';
     std::swprintf(g_ini_path, MAX_PATH, L"%lsControlTexturePoolGuard.ini", exe_path);
     std::swprintf(g_log_path, MAX_PATH, L"%lsControlTexturePoolGuard.log", exe_path);
+    std::swprintf(g_prev_log_path, MAX_PATH, L"%lsControlTexturePoolGuard.prev.log", exe_path);
 }
 
 void write_default_ini() {
@@ -284,9 +286,12 @@ DWORD WINAPI worker_main(LPVOID) {
         return 0;
 
     init_paths();
+    if (g_log_path[0] && g_prev_log_path[0] && GetFileAttributesW(g_log_path) != INVALID_FILE_ATTRIBUTES) {
+        MoveFileExW(g_log_path, g_prev_log_path, MOVEFILE_REPLACE_EXISTING);
+    }
     DeleteFileW(g_log_path);
     Config cfg = load_config();
-    log_line("ControlTexturePoolGuard v1.0.0 attached to %ls (Enabled=%d MinPoolMB=%d BiasLimit=%.2f EnableInDX11=%d)",
+    log_line("ControlTexturePoolGuard v1.1.0 attached to %ls (Enabled=%d MinPoolMB=%d BiasLimit=%.2f EnableInDX11=%d)",
              exe_name, cfg.enabled ? 1 : 0, cfg.min_pool_mb, static_cast<double>(cfg.bias_limit),
              cfg.enable_in_dx11 ? 1 : 0);
 
@@ -386,7 +391,9 @@ DWORD WINAPI worker_main(LPVOID) {
     int32_t last_pool = orig_pool;
     int32_t logged_floor = -1, logged_pool = -1;
     float logged_bias = -1.0f;
+    bool logged_vol_blur = false;
     DWORD last_stats_tick = GetTickCount();
+    uintptr_t vol_blur_tw = reinterpret_cast<uintptr_t>(get_tweak("Volumetric Light:Enable Temporal Blur"));
 
     while (!g_stopping.load()) {
         int32_t pool = 0, min_pool = 0, shrink = 0;
@@ -454,6 +461,14 @@ DWORD WINAPI worker_main(LPVOID) {
                          static_cast<double>(want_bias));
             }
 
+            if (!logged_vol_blur && bias_changed != 0 && vol_blur_tw) {
+                uint8_t vb = 0;
+                if (read_mem(vol_blur_tw + kTweakValue, vb)) {
+                    logged_vol_blur = true;
+                    log_line("Volumetric Light:Enable Temporal Blur (runtime) = %u", vb);
+                }
+            }
+
             if (cfg.log_interval_sec > 0 &&
                 (GetTickCount() - last_stats_tick) >= (cfg.log_interval_sec * 1000u)) {
                 last_stats_tick = GetTickCount();
@@ -462,13 +477,19 @@ DWORD WINAPI worker_main(LPVOID) {
                 bool has_missing = missing_mips_ptr && read_mem(missing_mips_ptr, missing_mips);
                 bool has_room_ok = heap_below_limit_ptr && read_mem(heap_below_limit_ptr, has_room);
                 if (vram_ok) {
-                    log_line("Stats: pool=%d MB [min=%d%s] | bias=%.2f mips%s | VRAM=%llu/%llu MB",
+                    char over_buf[48] = "";
+                    if (vram_usage > vram_budget) {
+                        std::snprintf(over_buf, sizeof(over_buf), " (+%llu MB OVER BUDGET)",
+                                      static_cast<unsigned long long>((vram_usage - vram_budget) / kMiB));
+                    }
+                    log_line("Stats: pool=%d MB [min=%d%s] | bias=%.2f mips%s | VRAM=%llu/%llu MB%s",
                              want_pool, want_min,
                              has_room_ok ? (has_room ? ", room" : ", full") : "",
                              static_cast<double>(bias_cur),
                              has_missing ? (" | missing=" + std::to_string(missing_mips)).c_str() : "",
                              static_cast<unsigned long long>(vram_usage / kMiB),
-                             static_cast<unsigned long long>(vram_budget / kMiB));
+                             static_cast<unsigned long long>(vram_budget / kMiB),
+                             over_buf);
                 } else {
                     log_line("Stats: pool=%d MB [min=%d] | bias=%.2f mips | renderer_active=%d",
                              want_pool, want_min, static_cast<double>(bias_cur), bias_changed ? 1 : 0);

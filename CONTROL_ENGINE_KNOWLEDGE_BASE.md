@@ -1,0 +1,94 @@
+# Control & Control Ultimate Edition — Northlight Engine Knowledge Base
+
+**Author / Maintainer:** `razzprime23`  
+**Target Build:** *Control* / *Control Ultimate Edition* (Steam / Epic / GOG — **Update v1.30+ / Build `0.0.518.2177`**)  
+**Purpose:** Single persistent, hardware-generic engineering reference documenting every verified Northlight engine root cause, crash signature, black-screen type, texture-streaming flaw, frame-pacing / monitor-sync formula, and best-visuals locked **60 FPS** configuration so every player and future fix-pack update builds on ground truth rather than guesswork.
+
+---
+
+## 1. Engine & Folder Architecture Map
+
+| Component | Role in *Control* (`0.0.518.2177`) | Key Verified Details |
+| :--- | :--- | :--- |
+| `Control.exe` | Launcher UI (`1.1.0.0`) | Shows DX11/DX12 prompt unless bypassed with `-dx11` / `-dx12`. Passes CPU affinity mask to child binary. |
+| `Control_DX12.exe` | DX12 executable (`Game_rmdwin10_f`) | Supports DLSS (`nvngx_dlss.dll`), Ray Tracing, HDR. Vulnerable to DX12 pool collapse & CFG stalls. |
+| `Control_DX11.exe` | DX11 executable (`Game_rmdwin7_f`) | ~5–10% faster native raster without RT/DLSS. **No DX12 pool shrink bug**, but still has DX11 volumetric `NaN` fog bug and SSR grain. |
+| `rl_rmdwin10_f.dll` | Remedy runtime library | Exports `d::BaseTweakable::getTweakable` (`+0x1DC950`), imports `IPHLPAPI.DLL` (`IcmpCreateFile`, `IcmpSendEcho`). |
+| `renderer_rmdwin10_f.dll` | DX12 renderer | Hosts texture streamer (`TextureResourceStreamManager::update`), `adjustMipBias`, volumetric/fog/bloom passes, `renderer.ini` enums. |
+| `d3d_rmdwin10_f.dll` | D3D12 / DXGI wrapper | Exports `d3d::DeviceUtil::getVideoMemory(usage, budget)`. Imports `dxgi.dll`, `d3d12.dll`. |
+| `coherentgtcore.dll` / `coherentuigt.dll` | UI / HUD / Pause / Map | Renders HUD, health bar, map, and menus in a separate pass **after** 3D bloom/tonemapping. Sensitive to stacked overlays & audio hooks (`0xc0000005`). |
+| `nvngx_dlss.dll` | NVIDIA DLSS (`v310.2.1.0`) | Supports legacy CNN (`m_bDLSSLegacyModel: true`) and Transformer Preset K (`false`). |
+| `data\shaders\build\pc_dx11\` & `pc_dxil\` | Precompiled `RFX` shader packs (`*.obj`) | Includes `volumetriclight.obj`, `deferredlight_volume.obj`, `bloomx86CS.obj`. `0.0.518.2177` hashes differ from older `0.0.517.915`. |
+| `data_packfiles\*.bin` / `*.rmdp` | Asset & dialogue archives | Stores textures, geometry, and pre-baked `*_regression.binanimclip` facial clips (`ep100-000-generic.bin`). |
+| `renderer.ini` | User display/graphics config | JSON schema `objectVersion: 22` (49 keys). Single-tab UTF-8. |
+
+---
+
+## 2. The 3 Distinct "Black Screen" Types (Never Confuse Them!)
+
+| Type | Exact Symptom | Real Internal Root Cause | Proven Fix / Recovery |
+| :--- | :--- | :--- | :--- |
+| **Type A — OS / Display Blackout** | **Entire screen is black** (NO HUD, NO Pause menu), game audio keeps playing. Event Viewer logs `LiveKernelEvent 1b8 / 141`. | `m_eWindowMode: 2` (Exclusive Fullscreen) + `m_eAllowHDR: 1` forced on SDR screens + Windows **MPO** composition / hybrid laptop display switching. | Set `m_eWindowMode: 1` (Borderless), match `m_eAllowHDR` strictly to OS HDR (`0` on SDR), apply **MPO fix (`OverlayTestMode=5`)**, disable Automatic Display Switching. |
+| **Type B — Shaded 3D Blackout (HUD Visible)** | **3D world goes pitch-black**, while **HUD, objective text, health bar, crosshair, enemy HP, white wireframe object outlines, and Pause menu stay sharp at 60 FPS** with live audio (seen frequently in *Foundation*, *Maintenance Restricted Area*, *AWE*). | Northlight **Volumetric Fog / Lighting `NaN` / `Inf` propagation**: unguarded divisions / nonfinite RGB outputs inside `volumetriclight.obj` and `deferredlight_volume.obj` contaminate the fog lighting/history pass and blank the 3D buffer (UI & wireframe highlights draw afterward, unaffected). Factory/manual GPU overclocks and RT Transparent Reflections can trigger it more often. | **Instant in-game recovery:** Press `ESC` → **Options → Display → toggle `Volumetric Lighting`** (or toggle resolution up/down and back) to flush the fog buffer. **Mitigation:** Keep GPU at stock clocks, avoid RT Transparent Reflections on unstable/tight GPUs, and optionally test `m_eVolumeLightQuality: 0`. *(Note: `danl12353231/Control-the-game-dx11-blackscreen-fix` proves the exact byte-level shader bug on DX11 build `0.0.517.915`; `0.0.518.2177` `pc_dx11`/`pc_dxil` hashes differ and DXIL requires validator re-signing.)* |
+| **Type C — Delayed CTD / Hang Blackout** | Black freeze or instant crash to desktop after 20–90+ minutes (`CoherentGTCore.dll` `0xc0000005` or `0x887A0006 DXGI_ERROR_DEVICE_HUNG`). | Multiple hooking overlays (`Steam` + `NVIDIA Alt+Z` + `GameDVR` + `Discord` + `RTSS` + `Razer`/`Overwolf`), OEM audio injectors (`Nahimic` / `ASUS Sonic Studio`), or Windows' default **2s TDR** GPU timeout during heavy boss scenes/capture. | Keep **1 overlay active**, disable `GameDVR`, pause OEM audio injectors via Script #3, set **`TdrDelay=10` / `TdrDdiDelay=10`**, add Defender/CFA exclusion for `.rmdp` streaming. |
+
+---
+
+## 3. Verified Crash, Texture & Engine Bugs (`0.0.518.2177`)
+
+1. **DX12 One-Way Texture Pool Collapse (`~100 MB` + `10.0` mip blur):**
+   * *Cause (`renderer_rmdwin10_f.dll`, credited to `Gabarsolon/texture-streaming-fixes`, MIT):* When `(budget - usage) < 64 MB` during fast travel or capture spikes, `TextureResourceStreamManager::update()` runs `pool = (1 - usage/budget)*orig + (usage/budget)*100` and **never grows back** until `Texture Resolution` is changed. `adjustMipBias()` adds `+0.1` blur per update up to `10.0` mips, ruining signs, puzzles, badges, and faces.
+   * *Live tweakable defaults verified in `0.0.518.2177`:* `Target texture pool size MB = 1024 (0..4095)`, `Mip adjust:High water MB = 50`, `Low water MB = 100`, `Max texture request time per update (ms) = 1.0`, `Update Slices = 8`.
+   * *Fix (`v1.7.0` `ControlTexturePoolGuard` / `iphlpapi.dll`, zero ReShade):* Auto-sizes floor (`4 GB → 1024 MB`, `6 GB → 1536 MB`, `8 GB → 2048 MB`, `12 GB+ → 3072 MB`) and locks `shrink = INT32_MIN` at the floor. Verified over 92+ min sessions with `pool=1536 MB | bias=0.00 mips | missing=0` even through `+601 MB` temporary over-budget spikes. *(Over-budget tip: on 8 GB system RAM, single-channel RAM, or 6 GB RT-On PCs, lower `MinPoolMB=1024` or `1280` in `ControlTexturePoolGuard.ini` if paging stutter occurs.)*
+   * *DX11 difference:* `renderer_rmdwin7_f.dll` has **no** pool-shrink code.
+2. **Flow-Graph Access Violation (`rl_rmdwin10_f.dll + 0x73426`, `0xC0000005`):**
+   * *Verified disassembly:* `r::FlowConnectionManager::getOutputPinInfo(IndirectedHandle const&)` (`mov r8d, [rax+rdx*4]`) reading an invalid/stale `IndirectedHandle` index during mission/node unload or transitions. This is a native Remedy scripting crash—unrelated to `getTweakable` (`+0x1DC950`) or `ControlTexturePoolGuard`.
+3. **DX12 CFG Micro-Stutters & Intel Hybrid E-Core Crashes:**
+   * Disable **Control Flow Guard (CFG)** *per-EXE* only for `Control_DX12.exe` / `Control_DX11.exe`.
+   * On **Intel Hybrid P+E CPUs (`12th Gen+` / `Core Ultra`) ONLY**, pin P-cores via Steam Launch Options: `cmd /c start "" /b /wait /affinity <HEX> %command% -dx12` (zero extra shortcuts). AMD Ryzen & older Intel CPUs use plain `-dx12` / `-dx11`.
+4. **Ghosting, White/Black Silhouette Halos & Hair Fizzle:**
+   * Caused by `m_eVolumeLightQuality: 0` + `m_ePostProcessQuality: 0` + `m_bFilmGrain: true` + sub-1440p Transformer DLSS hair dither + **NVIDIA App Global DLSS Override (`Latest` / Preset M)** oversharpening ringing.
+   * Fix: `m_bFilmGrain: false`, `m_bVignette: false`, `m_bDepthOfField: false`, `m_eMotionBlur: 0`, `m_ePostProcessQuality: 1`, `m_eLodDetail: 2`, `m_eShadowResolutionQuality: 1`, `m_eShadowFilteringQuality: 1`, `1600×900 → 1080p` CNN (`m_bDLSSLegacyModel: true`) on 1080p (Transformer `false` on `1440p/4K >=8 GB`), NVIDIA App DLSS Override = *Use the 3D application setting*.
+5. **Other Engine & Gameplay Bugs:**
+   * Cutscene close-up softness = hardcoded cinematic DoF + `900p` hair alpha; closed-mouth echoed lines = intentional telepathic inner monologues (spoken dialogue animates normally once P-core affinity & CFG Off stop hitches).
+   * Pause/map hitch (`CoherentGT`), >120 FPS Launch physics jitter, New Game sector carryover (`userdata\<id>\870780\remote`), Interact keybind reset, Steam Input cursor freeze, >48 kHz audio crackle (`24-bit 48000 Hz`), AMD HAGS timeouts, Intel Arc ReBAR requirement, broken legacy `xinput1_4.dll` loaders & harmful `4096 MB` `tweakables.xml` on 4–6 GB GPUs.
+   * Note on `Volumetric Light:Enable Temporal Blur`: Verified `val=0` at DLL initialization (`renderer_rmdwin10_f.dll`); `Bloom:*` and `Exposure:*` tweakables are not exposed in the Final build at DLL load.
+
+---
+
+## 4. Ultra-Smooth Locked `60 FPS` + Best-Visuals Blueprint (Public & Monitor-Sync Math)
+
+### A. Exact Refresh-Rate Sync Rules (Eliminate Pulldown Judder!)
+* **`60 FPS` on a `60 Hz` display:** Exact **`1:1`** (`16.67 ms` per frame) → **butter smooth**.
+* **`60 FPS` on a `120 Hz` display:** Exact **`2:1`** (`16.67 ms` = 2 refreshes) → **butter smooth**.
+* **`60 FPS` on a `144 Hz` display:** **`144 ÷ 60 = 2.4` (NOT an integer!)**
+  * **With VRR / G-SYNC / Adaptive-Sync ON:** `60 FPS` runs inside the VRR window with zero judder. *(Keep driver V-Sync ON + external cap `60.00 FPS` + in-game `m_eVSync: 0`.)*
+  * **On a fixed `144 Hz` panel (no VRR, or laptop panels exposing only `60, 144 Hz`):** Switch Windows display refresh to **`60 Hz`** for exact **`1:1` locked `60 FPS`**, OR cap at **`72 FPS`** (`144 ÷ 2 = 2:1`, `13.89 ms`) / **`48 FPS`** (`144 ÷ 3 = 3:1`, `20.83 ms`).
+* **Golden Rule for Frame Limiters:** Set in-game **`m_eVSync: 0`**, driver **V-Sync: ON** (for tear-free presentation), and **ONE** precise limiter only (RTSS `60.00 FPS` or NVIDIA Driver `Max Frame Rate = 60` or Special K — never stack multiple caps!).
+
+### B. Best Visuals at Locked `60 FPS` (Digital Foundry + Northlight Verified)
+
+| `renderer.ini` Key | Best 60 FPS Visuals (6 GB VRAM) | Best 60 FPS Visuals (8 GB+ VRAM) | Why (Visual Impact vs. Cost / Risk) |
+| :--- | :---: | :---: | :--- |
+| `m_eTextureResolution` | `1` *(+ PoolGuard `1536 MB`)* | `2` or `3` *(+ PoolGuard `2048 MB`)* | Crisp surfaces without overflowing VRAM budget. |
+| `m_eTextureFilteringQuality` | `2` (High/16x) | `2` (High/16x) | Practically free; sharp floors & signs at oblique angles. |
+| `m_eLodDetail` | `2` (Ultra/High) | `2` (Ultra/High) | Eliminates jagged boulders & pop-in. |
+| `m_eShadowResolutionQuality` | `1` (High) | `1` (High) | Sharp shadows without Ultra frame-time hit. |
+| `m_eShadowFilteringQuality` | `1` (High) | `1` (High) | Clean shadow edges, negligible cost. |
+| `m_eSSAOQuality` | `1` (Medium) | `1` or `2` | Essential grounding & brutalist room depth. |
+| `m_eVolumeLightQuality` | `1` *(or `0` if Type B blackout hits often)* | `1` (Medium) | ~12% faster than High with minimal visual loss; avoids coarse fog blocks (watch for Type B `NaN` blackout in *Foundation*). |
+| `m_eVolumetricSpotLightQuality` | `1` (optional visual boost) | `1` | Richer spotlight cones; test VRAM headroom first. |
+| `m_eSSRQuality` | `0` *(or `1` Medium if VRAM ok)* | `1` (Medium) | ~7% faster than High with cleaner rough-surface reflections. |
+| `m_ePostProcessQuality` / `m_eEffectQuality` / `m_eBuffersQuality` | `1` / `1` / `1` | `1` / `1` / `1` | Clean edge filtering & destruction particles. |
+| `m_eFoliageQuality` | `0` or `1` | `1` | Minor cost in Research/Planters. |
+| `m_bFilmGrain` / `m_bVignette` / `m_bDepthOfField` / `m_eMotionBlur` | `false` / `false` / `false` / `0` | Same | Removes TAA shimmer, blur & ghosting trails. |
+| Ray Tracing keys | All `0` | Optional `Opaque Reflections` (`1`) only | RT on 6 GB VRAM pushes past DXGI budget & increases blackout/stutter risk. |
+| `m_bDLSSLegacyModel` | `true` at `1080p` (`83.3%` `1600×900`) | `false` (Transformer) at `1440p/4K` | Zero hair fizzle at 1080p; razor-sharp upscaling at 1440p/4K. |
+| `m_eWindowMode` / `m_eAllowHDR` / `m_eVSync` / `m_bUncapFPS` | `1` / match OS HDR (`0` SDR) / `0` / `false` | Same | Prevents Type A blackouts & VSync integer step-down drops. |
+
+---
+
+## 5. Shipped in `v1.8.0` & Future Research Backlog
+1. **Done (`v1.8.0` — `ControlTexturePoolGuard v1.1.0`):** `.prev.log` rotation preserves crash/blackout session logs on relaunch; logs `Volumetric Light:Enable Temporal Blur` live runtime state and `(+X MB OVER BUDGET)` warnings; `ControlFixToolkit.ps1` auto-seeds `MinPoolMB=1024` on `<=9 GB` RAM systems.
+2. **Done (`v1.8.0` — Universal Sync & Plain-English Presets):** Enumerates all supported refresh rates (`EnumDisplaySettingsW`) for exact `60/120/144/165/240 Hz` sync advice, warns on laptop battery power, deduplicates GPU-preference helpers, and bumps `SmoothPerf_DX12`/`DX11` with low-cost visual upgrades (`m_eVolumetricSpotLightQuality: 1`, `m_eFoliageQuality: 1`).
+3. **Future Research — `0.0.518.2177` `pc_dxil` / `pc_dx11` Volumetric `NaN`-Guard Shader Deltas:** Verified `pc_dx11/volumetriclight.obj` (`77,901` B, 12 `DXBC` chunks, `76,152` B) and `pc_dxil/volumetriclight.obj` (`79,665` B, 12 `DXBC` chunks, `77,916` B); requires hash-matched delta tooling plus `dxil.dll` validator signing for DX12 before shipping any shader patch.

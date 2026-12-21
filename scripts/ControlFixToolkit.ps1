@@ -124,6 +124,19 @@ public class ControlFixDisplayInfo {
         }
         return "";
     }
+
+    public static string GetSupportedHz(string deviceName, int width, int height) {
+        var set = new SortedSet<int>();
+        DEVMODEW dm = new DEVMODEW();
+        dm.dmSize = (short)Marshal.SizeOf(typeof(DEVMODEW));
+        string dev = string.IsNullOrEmpty(deviceName) ? null : deviceName;
+        for (int i = 0; EnumDisplaySettingsW(dev, i, ref dm); i++) {
+            if (dm.dmPelsWidth == width && dm.dmPelsHeight == height && dm.dmDisplayFrequency >= 30 && dm.dmDisplayFrequency <= 500) {
+                set.Add(dm.dmDisplayFrequency);
+            }
+        }
+        return string.Join(",", set);
+    }
 }
 '@
 
@@ -145,10 +158,17 @@ function Get-PrimaryScreenInfo {
         if ($mode -and $mode -match '^(\d+)\|(\d+)\|(\d+)$') {
             $w = [int]$Matches[1]; $h = [int]$Matches[2]; $hz = [int]$Matches[3]
             if ($w -gt 0 -and $h -gt 0) {
+                $hzList = @()
+                try {
+                    $hzRaw = [ControlFixDisplayInfo]::GetSupportedHz($devName, $w, $h)
+                    if ($hzRaw) { $hzList = @($hzRaw.Split(',') | ForEach-Object { [int]$_ }) }
+                } catch {}
+                if ($hzList.Count -eq 0) { $hzList = @(if ($hz -gt 0) { $hz } else { 60 }) }
                 return [PSCustomObject]@{
-                    Width  = $w
-                    Height = $h
-                    Hz     = if ($hz -gt 0) { $hz } else { 60 }
+                    Width       = $w
+                    Height      = $h
+                    Hz          = if ($hz -gt 0) { $hz } else { 60 }
+                    SupportedHz = $hzList
                 }
             }
         }
@@ -157,15 +177,51 @@ function Get-PrimaryScreenInfo {
     try {
         $vc = Get-CimInstance Win32_VideoController -ErrorAction SilentlyContinue | Where-Object { $_.CurrentHorizontalResolution -gt 0 } | Select-Object -First 1
         if ($vc) {
+            $hzVal = if ($vc.CurrentRefreshRate) { [int]$vc.CurrentRefreshRate } else { 60 }
             return [PSCustomObject]@{
-                Width  = [int]$vc.CurrentHorizontalResolution
-                Height = [int]$vc.CurrentVerticalResolution
-                Hz     = if ($vc.CurrentRefreshRate) { [int]$vc.CurrentRefreshRate } else { 60 }
+                Width       = [int]$vc.CurrentHorizontalResolution
+                Height      = [int]$vc.CurrentVerticalResolution
+                Hz          = $hzVal
+                SupportedHz = @($hzVal)
             }
         }
     } catch {}
 
-    return [PSCustomObject]@{ Width = 1920; Height = 1080; Hz = 60 }
+    return [PSCustomObject]@{ Width = 1920; Height = 1080; Hz = 60; SupportedHz = @(60) }
+}
+
+function Get-RefreshSyncAdvice {
+    param([int]$CurrentHz, [int[]]$SupportedHz)
+    $rates = if ($SupportedHz -and $SupportedHz.Count -gt 0) { @($SupportedHz | Sort-Object -Unique) } else { @($CurrentHz) }
+    $has60  = ($rates -contains 60)
+    $has120 = ($rates -contains 120)
+    $has240 = ($rates -contains 240)
+    $ratio  = if ($CurrentHz -gt 0) { [Math]::Round($CurrentHz / 60.0, 2) } else { 1.0 }
+    $isExact60Multiple = ($CurrentHz -ge 60 -and ($CurrentHz % 60 -eq 0))
+    $halfHz = if ($CurrentHz -ge 96 -and ($CurrentHz % 2 -eq 0)) { [int]($CurrentHz / 2) } else { 0 }
+
+    if ($isExact60Multiple) {
+        $div = [int]($CurrentHz / 60)
+        return [PSCustomObject]@{
+            IsExact60Sync  = $true
+            BestTargetFps  = 60
+            BestRefreshHz  = $CurrentHz
+            Summary        = "PERFECT SYNC: Your panel at ${CurrentHz}Hz divides evenly by 60 FPS (${div}:1). Use in-game VSync OFF + GPU driver V-Sync ON + ONE 60.00 FPS cap."
+        }
+    }
+
+    $opt = @()
+    if ($has120) { $opt += "switch display to 120Hz (exact 2:1 for 60 FPS)" }
+    elseif ($has60) { $opt += "switch display to 60Hz (exact 1:1 for locked 60 FPS)" }
+    if ($has240) { $opt += "240Hz (exact 4:1 for 60 FPS)" }
+    if ($halfHz -ge 60 -and $halfHz -le 120) { $opt += "stay at ${CurrentHz}Hz and cap at ${halfHz} FPS (exact 2:1)" }
+    $altText = if ($opt.Count -gt 0) { $opt -join ' OR ' } else { "enable VRR / G-SYNC / FreeSync if supported" }
+    return [PSCustomObject]@{
+        IsExact60Sync  = $false
+        BestTargetFps  = if ($has60 -or $has120 -or $has240) { 60 } elseif ($halfHz -ge 60 -and $halfHz -le 120) { $halfHz } else { 60 }
+        BestRefreshHz  = if ($has120) { 120 } elseif ($has60) { 60 } elseif ($has240) { 240 } else { $CurrentHz }
+        Summary        = "${CurrentHz}Hz / 60 FPS = ${ratio} (uneven pulldown judder if VRR/G-SYNC is OFF). Best fix: $altText, or enable VRR/G-SYNC + driver V-Sync ON + ONE FPS cap."
+    }
 }
 
 function Get-WindowsHdrEnabled {
@@ -511,6 +567,14 @@ function Get-HardwareProfile {
         if ($v11 -and $v11 -ne 'NOTSET') { $cfgDx11 = [string]$v11 }
     } catch {}
 
+    $onBattery = $false
+    try {
+        $bat = Get-CimInstance Win32_Battery -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($bat -and $bat.BatteryStatus -eq 1) { $onBattery = $true }
+    } catch {}
+
+    $syncAdvice = Get-RefreshSyncAdvice -CurrentHz $screen.Hz -SupportedHz $screen.SupportedHz
+
     return [PSCustomObject]@{
         WindowsVersion        = $winVerLabel
         CpuName               = if ($cpu) { [string]$cpu.Name } else { 'Unknown CPU' }
@@ -522,6 +586,7 @@ function Get-HardwareProfile {
         PageFileMB            = $pageFileMB
         VcRuntimeOk           = $vcRuntimeOk
         PowerPlanName         = $powerPlanName
+        OnBattery             = $onBattery
         Win11AutoHdrOn        = $win11AutoHdrOn
         OneDriveDocsConflict  = $oneDriveConflict
         PrimaryGpu            = $primaryGpu
@@ -530,6 +595,8 @@ function Get-HardwareProfile {
         ScreenWidth           = $screen.Width
         ScreenHeight          = $screen.Height
         ScreenHz              = $screen.Hz
+        SupportedHz           = $screen.SupportedHz
+        SyncAdvice            = $syncAdvice
         AspectRatio           = $aspect
         IsUltrawide           = ($aspect -ge 2.2)
         WindowsHdrOn          = $hdrOn
@@ -1015,16 +1082,16 @@ function Get-PresetMeta {
             $base.m_eShadowResolutionQuality = 1
             $base.m_eShadowFilteringQuality = 1
             $base.m_eVolumeLightQuality = 1
-            $base.m_eVolumetricSpotLightQuality = 0
+            $base.m_eVolumetricSpotLightQuality = 1
             $base.m_eSSAOQuality = 1
             $base.m_eSSRQuality = 0
             $base.m_eGIQuality = 0
             $base.m_eEffectQuality = 1
-            $base.m_eFoliageQuality = 0
+            $base.m_eFoliageQuality = 1
             $base.m_eBuffersQuality = 1
             $base.m_ePostProcessQuality = 1
             $api = '-dx12'
-            $desc = 'Smooth Playback & Max Clarity (DX12 + 83% DLSS Anti-Fizzle, Ultra LOD, High Shadows, Medium Volumetrics, Cool Temps)'
+            $desc = 'Smooth 60 FPS Best Visuals (DX12 + 83% DLSS Anti-Fizzle, Ultra LOD, High Shadows, SpotLights/Foliage ON, Cool Temps)'
         }
         'SmoothPerf_DX11' {
             $scale = if ($vram -lt 3.5) { 0.75 } elseif ($vram -lt 4.5) { 0.85 } else { 1.0 }
@@ -1038,16 +1105,16 @@ function Get-PresetMeta {
             $base.m_eShadowResolutionQuality = 1
             $base.m_eShadowFilteringQuality = 1
             $base.m_eVolumeLightQuality = 1
-            $base.m_eVolumetricSpotLightQuality = 0
+            $base.m_eVolumetricSpotLightQuality = 1
             $base.m_eSSAOQuality = 1
             $base.m_eSSRQuality = 0                 # Stops DX11 reflection grain & mid-game blackout glitch
             $base.m_eGIQuality = 0
             $base.m_eEffectQuality = 1
-            $base.m_eFoliageQuality = 0
+            $base.m_eFoliageQuality = 1
             $base.m_eBuffersQuality = 1
             $base.m_ePostProcessQuality = 1
             $api = '-dx11'
-            $desc = 'Maximum Frame-Pacing Smoothness (DX11 Native, Zero DX12 Texture/DLSS Ringing Bug, High Textures)'
+            $desc = 'Smooth 60 FPS Best Visuals (DX11 Native, Zero DX12 Texture/DLSS Ringing Bug, High Textures, SpotLights/Foliage ON)'
         }
         'MinSpec4GB_DX11' {
             $scale = if ($vram -lt 3.5) { 0.75 } else { 0.85 }
@@ -1253,63 +1320,6 @@ function Clear-StaleLsaoCache {
         }
     }
     return $removed
-}
-
-function Set-WindowsHighPerfGpuPreference {
-    param([string]$InstallDir)
-    $regPath = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
-    $backupFile = Join-Path $BackupRoot 'gpu_prefs_backup.json'
-    if (-not (Test-Path $regPath)) { New-Item -Path $regPath -Force | Out-Null }
-    New-Item -ItemType Directory -Force -Path $BackupRoot | Out-Null
-
-    $backup = @{}
-    if (Test-Path $backupFile) {
-        try {
-            $parsed = Get-Content $backupFile -Raw | ConvertFrom-Json
-            foreach ($p in $parsed.PSObject.Properties) { $backup[$p.Name] = $p.Value }
-        } catch {}
-    }
-
-    $updated = @()
-    foreach ($exeName in @('Control_DX12.exe', 'Control_DX11.exe')) {
-        $exePath = Join-Path $InstallDir $exeName
-        if (-not (Test-Path $exePath)) { continue }
-        $cur = $null
-        try { $cur = (Get-ItemProperty $regPath -Name $exePath -ErrorAction Stop).$exePath } catch {}
-        if (-not $backup.ContainsKey($exePath)) {
-            $backup[$exePath] = if ($null -eq $cur) { '__ABSENT__' } else { [string]$cur }
-        }
-        $curStr = if ($null -eq $cur) { '' } else { [string]$cur }
-        $newStr = if ($curStr -match 'GpuPreference=\d+') {
-            [regex]::Replace($curStr, 'GpuPreference=\d+', 'GpuPreference=2')
-        } else {
-            ($curStr.TrimEnd(';') + $(if ($curStr) { ';GpuPreference=2;' } else { 'GpuPreference=2;' }))
-        }
-        if ($newStr -ne $curStr) {
-            New-ItemProperty -Path $regPath -Name $exePath -Value $newStr -PropertyType String -Force | Out-Null
-            $updated += $exeName
-        }
-    }
-    [System.IO.File]::WriteAllText($backupFile, ($backup | ConvertTo-Json -Depth 3), (New-Object System.Text.UTF8Encoding($false)))
-    return $updated
-}
-
-function Restore-WindowsGpuPreference {
-    $regPath = 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences'
-    $backupFile = Join-Path $BackupRoot 'gpu_prefs_backup.json'
-    if (-not (Test-Path $backupFile) -or -not (Test-Path $regPath)) { return }
-    try {
-        $parsed = Get-Content $backupFile -Raw | ConvertFrom-Json
-        foreach ($p in $parsed.PSObject.Properties) {
-            if ($p.Value -eq '__ABSENT__') {
-                Remove-ItemProperty -Path $regPath -Name $p.Name -ErrorAction SilentlyContinue
-            } else {
-                New-ItemProperty -Path $regPath -Name $p.Name -Value ([string]$p.Value) -PropertyType String -Force | Out-Null
-            }
-        }
-        Remove-Item $backupFile -Force -ErrorAction SilentlyContinue
-        Write-Host "[OK] Restored Windows High-Performance GPU preferences." -ForegroundColor Green
-    } catch {}
 }
 
 function New-OptimizedLaunchers {
@@ -1549,6 +1559,14 @@ function Write-DiagnosticReport {
     if ($Hw.PageFileMB -eq 0 -or ($Hw.PageFileMB -gt 0 -and $Hw.PageFileMB -lt 4096 -and $Hw.RamGB -le 18)) {
         $warnings += "[!] Low or disabled Windows Pagefile ($($Hw.PageFileMB) MB): Control DX12 long sessions can crash OOM. Set Virtual Memory -> 'Automatically manage paging file size for all drives'."
     }
+    if ($Hw.OnBattery) {
+        $warnings += "[!] Laptop appears to be running on BATTERY power: plug in your AC charger before playing Control for stable clocks, cool thermals, and zero stutter."
+    }
+    if ($Hw.SyncAdvice -and (-not $Hw.SyncAdvice.IsExact60Sync)) {
+        $warnings += "[i] Monitor Refresh Sync ($($Hw.ScreenHz)Hz | Supported: $($Hw.SupportedHz -join ', ')Hz): $($Hw.SyncAdvice.Summary)"
+    }
+    $warnings += "[i] Type B Black Screen Tip (3D world black while HUD/white outlines stay visible): Press ESC -> Options -> Display -> toggle 'Volumetric Lighting' to flush the fog buffer immediately without restarting. Keep GPU clocks at stock."
+    $warnings += "[i] Texture Pool Guard Tip: On 8 GB system RAM, single-channel RAM, or 6 GB GPUs with Ray Tracing ON, set MinPoolMB=1024 (or 1280) inside ControlTexturePoolGuard.ini if paging hitches occur."
     if ($Hw.PowerPlanName -match 'Power saver') {
         $warnings += "[!] Windows Power Plan is set to '$($Hw.PowerPlanName)': Switch to 'Balanced' or 'High performance' on AC power to stop micro-stutters and TDR timeouts."
     }
@@ -1576,8 +1594,9 @@ SYSTEM HARDWARE:
   OS         : $($Hw.WindowsVersion) | Power Plan: $($Hw.PowerPlanName)
   CPU        : $($Hw.CpuName) ($($Hw.CpuCores)C / $($Hw.CpuThreads)T) | Hybrid P/E: $($Hw.IsHybridCpu) (P-Core Mask: $($Hw.PCoreMask))
   RAM / Page : $($Hw.RamGB) GB RAM | Pagefile: $($Hw.PageFileMB) MB | VC++ x64 OK: $($Hw.VcRuntimeOk)
-  Display    : $($Hw.ScreenWidth)x$($Hw.ScreenHeight) @ $($Hw.ScreenHz)Hz (Aspect: $($Hw.AspectRatio), Ultrawide: $($Hw.IsUltrawide)) | HDR: $($Hw.WindowsHdrOn) (Win11 AutoHDR: $($Hw.Win11AutoHdrOn))
-  Hybrid MUX : $($Hw.IsHybridLaptop) | Windows HAGS: $($Hw.HagsEnabled) | OneDrive Sync Conflict: $($Hw.OneDriveDocsConflict)
+  Display    : $($Hw.ScreenWidth)x$($Hw.ScreenHeight) @ $($Hw.ScreenHz)Hz (Supported Hz: $($Hw.SupportedHz -join ', ') | Aspect: $($Hw.AspectRatio), Ultrawide: $($Hw.IsUltrawide)) | HDR: $($Hw.WindowsHdrOn) (Win11 AutoHDR: $($Hw.Win11AutoHdrOn))
+  Sync Guide : $($Hw.SyncAdvice.Summary)
+  Hybrid MUX : $($Hw.IsHybridLaptop) | On Battery: $($Hw.OnBattery) | Windows HAGS: $($Hw.HagsEnabled) | OneDrive Sync Conflict: $($Hw.OneDriveDocsConflict)
 GPUs:
 $gpuLines
 
@@ -1626,7 +1645,7 @@ function Test-IsOurPoolGuardDll {
 }
 
 function Install-TexturePoolGuard {
-    param([string]$InstallDir)
+    param([string]$InstallDir, [double]$RamGB = 16.0)
     $srcDir = Join-Path $PackageRoot 'optional\texture_pool_guard'
     $srcDll = Join-Path $srcDir 'iphlpapi.dll'
     $srcIni = Join-Path $srcDir 'ControlTexturePoolGuard.ini'
@@ -1639,7 +1658,12 @@ function Install-TexturePoolGuard {
     }
     Copy-Item -LiteralPath $srcDll -Destination $dstDll -Force
     if ((Test-Path -LiteralPath $srcIni) -and (-not (Test-Path -LiteralPath $dstIni))) {
-        Copy-Item -LiteralPath $srcIni -Destination $dstIni -Force
+        $iniText = Get-Content -LiteralPath $srcIni -Raw
+        if ($RamGB -le 9.0) {
+            $iniText = $iniText -replace 'MinPoolMB=-1', 'MinPoolMB=1024'
+            Write-Host "  [i] <=9 GB system RAM detected: seeded MinPoolMB=1024 to prevent DX12 paging hitches." -ForegroundColor Gray
+        }
+        [System.IO.File]::WriteAllText($dstIni, $iniText, (New-Object System.Text.UTF8Encoding($false)))
     }
     return $true
 }
@@ -1652,7 +1676,7 @@ function Remove-TexturePoolGuard {
     if (Test-IsOurPoolGuardDll -DllPath $dstDll) {
         Remove-Item -LiteralPath $dstDll -Force -ErrorAction SilentlyContinue
         $removed = $true
-        foreach ($extra in @('ControlTexturePoolGuard.ini', 'ControlTexturePoolGuard.log')) {
+        foreach ($extra in @('ControlTexturePoolGuard.ini', 'ControlTexturePoolGuard.log', 'ControlTexturePoolGuard.prev.log')) {
             $ep = Join-Path $InstallDir $extra
             if (Test-Path -LiteralPath $ep) { Remove-Item -LiteralPath $ep -Force -ErrorAction SilentlyContinue }
         }
@@ -1783,7 +1807,9 @@ if ($Mode -eq 'Menu') {
     Write-Host "Game Folder    : $installDir ($($build.StoreType), Build $($build.FileVersion))" -ForegroundColor Gray
     Write-Host "CPU            : $($hw.CpuName) ($($hw.CpuCores)C/$($hw.CpuThreads)T, Hybrid P/E: $($hw.IsHybridCpu))" -ForegroundColor Gray
     Write-Host "GPU & VRAM     : $gpuDisplay" -ForegroundColor Gray
-    Write-Host "Display / HDR  : $($hw.ScreenWidth)x$($hw.ScreenHeight) @ $($hw.ScreenHz)Hz | Windows HDR: $($hw.WindowsHdrOn)" -ForegroundColor Gray
+    Write-Host "Display / HDR  : $($hw.ScreenWidth)x$($hw.ScreenHeight) @ $($hw.ScreenHz)Hz (Supported: $($hw.SupportedHz -join ', ')Hz) | Windows HDR: $($hw.WindowsHdrOn)" -ForegroundColor Gray
+    Write-Host "Refresh Sync   : $($hw.SyncAdvice.Summary)" -ForegroundColor $(if ($hw.SyncAdvice.IsExact60Sync) { 'Green' } else { 'Yellow' })
+    if ($hw.OnBattery) { Write-Host "Power Status   : [!] ON BATTERY - Plug in AC charger for stable 60 FPS!" -ForegroundColor Yellow }
     Write-Host "Recommended    : $($autoMeta.Description)" -ForegroundColor Green
     Write-Host ""
     Write-Host "Choose your priority:" -ForegroundColor Cyan
@@ -1813,7 +1839,7 @@ if ($Mode -eq 'Menu') {
         '4' { $chosenPreset = if ($isRtxGpu) { 'HighRT8GB_DX12' } else { 'High8GB_DX12' }; $CreateDesktopShortcuts = ($build.StoreType -ne 'Steam') }
         '5' {
             Write-Host "`nAll Presets:" -ForegroundColor Cyan
-            Write-Host "  1) SmoothPerf_DX12     - RTX Smooth Playback (DX12 + 83% DLSS Anti-Fizzle, Ultra LOD, High Shadows)"
+            Write-Host "  1) SmoothPerf_DX12     - Smooth 60 FPS Best Visuals (DX12 + 83% DLSS Anti-Fizzle, Ultra LOD, High Shadows, SpotLights/Foliage ON)"
             Write-Host "  2) SmoothPerf_DX11     - Pure Frame-Pacing Smoothness (DX11 Native, Zero Texture/DLSS Ringing Bug)"
             Write-Host "  3) MinSpec4GB_DX11     - 3-4GB GPUs (GTX 780 / 1050 Ti / 1650 / R9 280X)"
             Write-Host "  4) Balanced6GB_DX12    - 6GB GPUs (RTX 2060 / 3050 6GB) Balanced Clarity"
@@ -1860,10 +1886,10 @@ if ($meta.RecommendedApi -eq '-dx12' -and (Test-Path -LiteralPath $poolGuardSrc)
         Write-Host "  by auto-holding a safe VRAM floor (4GB->1024, 6GB->1536, 8GB->2048, 12GB+->3072 MB) via iphlpapi.dll." -ForegroundColor Gray
         $pgAns = Read-Host "  Install DX12 Texture Pool Guard (recommended)? [Y/N] (Enter = Y)"
         if ([string]::IsNullOrWhiteSpace($pgAns) -or $pgAns -match '^[Yy]') {
-            $poolGuardInstalled = Install-TexturePoolGuard -InstallDir $installDir
+            $poolGuardInstalled = Install-TexturePoolGuard -InstallDir $installDir -RamGB $hw.RamGB
         }
     } else {
-        $poolGuardInstalled = Install-TexturePoolGuard -InstallDir $installDir
+        $poolGuardInstalled = Install-TexturePoolGuard -InstallDir $installDir -RamGB $hw.RamGB
     }
 }
 
@@ -1921,7 +1947,14 @@ if ($gpuBound -and $gpuBound.Count -gt 0) {
     Write-Host "High-Perf GPU  : Bound $($gpuBound -join ', ') strictly to discrete GPU (GpuPreference=2)" -ForegroundColor Gray
 }
 if ($poolGuardInstalled) {
-    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard (iphlpapi.dll + ControlTexturePoolGuard.ini)" -ForegroundColor Green
+    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.1.0 (iphlpapi.dll + .ini; .prev.log rotation ON)" -ForegroundColor Green
+}
+if ($hw.SyncAdvice) {
+    $syncColor = if ($hw.SyncAdvice.IsExact60Sync) { 'Green' } else { 'Yellow' }
+    Write-Host "Refresh Sync   : $($hw.SyncAdvice.Summary)" -ForegroundColor $syncColor
+}
+if ($hw.OnBattery) {
+    Write-Host "[!] AC POWER   : Laptop is on BATTERY - plug in charger for smooth 60 FPS!" -ForegroundColor Yellow
 }
 if ($build.StoreType -ne 'Steam' -or $CreateDesktopShortcuts) {
     Write-Host "Launchers Ready: $LaunchersDir" -ForegroundColor Gray
