@@ -1412,7 +1412,7 @@ if ($isSteam -and $steamRunning) {
                     if ($raw[$i] -eq '{') { $depth++ }
                     elseif ($raw[$i] -eq '}') { $depth--; if ($depth -eq 0) { $blk = $raw.Substring($start, $i - $start); break } }
                 }
-                if ($blk -match '"LaunchOptions"\s+"([^"]*)"' -and $Matches[1] -match "(?i)(?:^|\s)-$Api(?:\s|$)") {
+                if ($blk -match '"LaunchOptions"\s+"((?:\\.|[^"\\])*)"' -and (($Matches[1] -replace '\\"', '"') -match "(?i)(?:^|\s)-$Api(?:\s|$)")) {
                     $hasMatchingOpt = $true
                 }
             }
@@ -1628,7 +1628,7 @@ GPU OVERLAY, GAMEPLAY BUGS & SAVE SAFETY CHECKLIST:
      - Max Frame Rate: Cap <= monitor Hz (60 FPS recommended on laptops/recording; prevents >120 FPS Telekinesis Launch & ragdoll physics jitter).
      - Anisotropic Filtering: 16x | Shader Cache Size (Global): 10 GB or Unlimited | Power: Prefer Max Perf.
   4. Windows Defender & TDR Guard (Script #3): Set TdrDelay=10s + add Control folder to Defender Exclusions to prevent real-time .rmdp stalls and Anchor/Former/Mold-1/Ashtray Maze timeouts.
-  5. Blank Map / Elevator / Boss Softlocks: Blank sector map -> Fast Travel at a Control Point & wait for sub-map load; stuck door/Tommasi/Salvador/Mold-1 -> Fast Travel to another sector & back or Mission Select from Main Menu.
+  5. Blank Map / Elevator / Boss / AWE Softlocks: Blank sector map -> Fast Travel at a Control Point & wait for sub-map load; stuck door/Tommasi/Salvador/Mold-1/AWE Hartman -> Fast Travel to another sector & back (respawns lost Fra Mauro power cores) or Mission Select from Main Menu; check both Eagle Limited & Fra Mauro wings for 'The Third Thing', avoid Alt-Tab during AWE triggers, and restart to menu if 'A Dark Place' intercom locks.
   6. Audio & Controller: Disable Steam Input if dialogue cursors/controllers lock up; use 24-bit 48000 Hz audio (stops missing voice/SFX desync & 192 kHz crackle); keep mouse polling <= 1000 Hz.
   7. Save & Progression Softlock Prevention: Before starting a New Game with prior saves, back up & clear Steam userdata\<id>\870780\remote (or Saved Games\Remedy\Control) so old sector data cannot pre-open doors. If Interact prompts vanish, reset Keybinds to Default.
   8. Steam Achievements: 100% SAFE (renderer.ini edits, %command% Launch Options, and P-core affinity do not disable achievements).
@@ -1950,7 +1950,7 @@ if ($gpuBound -and $gpuBound.Count -gt 0) {
     Write-Host "High-Perf GPU  : Bound $($gpuBound -join ', ') strictly to discrete GPU (GpuPreference=2)" -ForegroundColor Gray
 }
 if ($poolGuardInstalled) {
-    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.1.1 (iphlpapi.dll + .ini; .prev.log rotation ON)" -ForegroundColor Green
+    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.1.2 (iphlpapi.dll + .ini; .prev.log rotation ON)" -ForegroundColor Green
 }
 if ($hw.SyncAdvice) {
     $syncColor = if ($hw.SyncAdvice.IsExact60Sync) { 'Green' } else { 'Yellow' }

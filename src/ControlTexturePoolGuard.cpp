@@ -293,9 +293,8 @@ DWORD WINAPI worker_main(LPVOID) {
     if (g_log_path[0] && g_prev_log_path[0] && GetFileAttributesW(g_log_path) != INVALID_FILE_ATTRIBUTES) {
         MoveFileExW(g_log_path, g_prev_log_path, MOVEFILE_REPLACE_EXISTING);
     }
-    DeleteFileW(g_log_path);
     Config cfg = load_config();
-    log_line("ControlTexturePoolGuard v1.1.1 attached to %ls (Enabled=%d MinPoolMB=%d BiasLimit=%.2f EnableInDX11=%d)",
+    log_line("ControlTexturePoolGuard v1.1.2 attached to %ls (Enabled=%d MinPoolMB=%d BiasLimit=%.2f EnableInDX11=%d)",
              exe_name, cfg.enabled ? 1 : 0, cfg.min_pool_mb, static_cast<double>(cfg.bias_limit),
              cfg.enable_in_dx11 ? 1 : 0);
 
