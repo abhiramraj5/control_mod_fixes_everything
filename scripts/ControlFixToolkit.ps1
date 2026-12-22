@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Universal Hardware-Aware Fix & Optimizer Toolkit for Control & Control Ultimate Edition.
 .DESCRIPTION
@@ -449,8 +449,18 @@ function Get-HardwareProfile {
     Add-Type -TypeDefinition $NativeHelpersSource -ErrorAction SilentlyContinue | Out-Null
     $topoRaw = [ControlFixCpuTopo]::GetInfo()
     $topoParts = $topoRaw -split '\|'
-    $isHybridCpu = ($topoParts[0] -eq 'HYBRID')
+    $cpuName = if ($cpu) { [string]$cpu.Name } else { 'Unknown CPU' }
+    $cpuMfg = if ($cpu) { [string]$cpu.Manufacturer } else { '' }
+    $isIntelCpu = ($cpuMfg -match 'Intel' -or $cpuName -match 'Intel')
+    $isAmdDualCcdX3d = ($cpuName -match '(7900|7950|9900|9950)X3D')
+    $isArm64 = ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64' -or $cpuName -match 'Snapdragon|ARM')
+    $isHybridCpu = ($isIntelCpu -and ($topoParts[0] -eq 'HYBRID'))
     $pCoreMask = if ($isHybridCpu) { [uint64]$topoParts[1] } else { 0 }
+    $vbsEnabled = $false
+    try {
+        $hvci = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity' -Name Enabled -ErrorAction SilentlyContinue).Enabled
+        $vbsEnabled = ($hvci -eq 1)
+    } catch {}
 
     $mpoVal = $null
     try {
@@ -577,10 +587,14 @@ function Get-HardwareProfile {
 
     return [PSCustomObject]@{
         WindowsVersion        = $winVerLabel
-        CpuName               = if ($cpu) { [string]$cpu.Name } else { 'Unknown CPU' }
+        CpuName               = $cpuName
         CpuCores              = if ($cpu) { [int]$cpu.NumberOfCores } else { 4 }
         CpuThreads            = if ($cpu) { [int]$cpu.NumberOfLogicalProcessors } else { 4 }
+        IsIntelCpu            = $isIntelCpu
+        IsAmdDualCcdX3d       = $isAmdDualCcdX3d
+        IsArm64               = $isArm64
         IsHybridCpu           = $isHybridCpu
+        VbsEnabled            = $vbsEnabled
         PCoreMask             = $pCoreMask
         RamGB                 = $ramGB
         PageFileMB            = $pageFileMB
@@ -1094,7 +1108,7 @@ function Get-PresetMeta {
             $desc = 'Smooth 60 FPS Best Visuals (DX12 + 83% DLSS Anti-Fizzle, Ultra LOD, High Shadows, SpotLights/Foliage ON, Cool Temps)'
         }
         'SmoothPerf_DX11' {
-            $scale = if ($vram -lt 3.5) { 0.75 } elseif ($vram -lt 4.5) { 0.85 } else { 1.0 }
+            $scale = if ($vram -lt 2.5) { 0.70 } elseif ($vram -lt 3.5) { 0.75 } elseif ($vram -lt 4.5) { 0.85 } else { 1.0 }
             $res = Get-ScaledRenderResolution -OutW $outW -OutH $outH -Scale $scale
             $base.m_iRenderResolutionX = $res[0]
             $base.m_iRenderResolutionY = $res[1]
@@ -1529,12 +1543,29 @@ function Write-DiagnosticReport {
         $warnings += "[i] RTX 40-Series GPU detected ($gpuName): Cap FPS <= your monitor refresh rate (60-90 FPS if using >1000 Hz mice) to prevent Northlight high-FPS physics quirks; if random DX12 combat freezes occur, test HAGS OFF or switch to -dx11."
     }
     if ($Hw.PrimaryGpu -and $Hw.PrimaryGpu.IsAmd) {
-        $warnings += "[i] AMD Radeon GPU detected ($gpuName): DLSS is disabled (m_eDLSSQuality=0)."
+        $warnings += "[i] AMD Radeon GPU detected ($gpuName): DLSS is disabled (m_eDLSSQuality=0). If frame pacing stutters, disable Radeon Anti-Lag / Chill / Enhanced Sync in Adrenalin Software."
         if ($Hw.HagsEnabled) {
             $warnings += "[!] Windows HAGS (Hardware-Accelerated GPU Scheduling) is ON: disable HAGS in Windows Graphics Settings if Adrenalin timeouts or DX12 stutters occur, or use -dx11."
         }
     } elseif ($Hw.HagsEnabled -and $gpuName -match 'RTX\s*(40|50)\d{2}') {
         $warnings += "[i] Windows HAGS is ON: if hard freezes occur on RTX 40/50 DX12 + RT, test disabling HAGS in Windows Graphics Settings and rebooting."
+    } elseif ($gpuName -match 'GTX\s*(7|9|10|16)\d{2}') {
+        $warnings += "[i] NVIDIA GTX (non-RTX) GPU detected ($gpuName): Use DX11 (-dx11) for faster native raster & zero DX12 texture-pool bug."
+    }
+    if ($Hw.PrimaryGpu -and (-not $Hw.PrimaryGpu.IsDiscrete) -and $Hw.PrimaryGpu.VramGB -le 2.5) {
+        $warnings += "[i] Integrated GPU detected ($gpuName): Use MinSpec4GB_DX11 (70% scaled resolution, SSR Off); dual-channel system RAM significantly improves iGPU FPS."
+    }
+    if ($Hw.IsAmdDualCcdX3d) {
+        $warnings += "[i] AMD Dual-CCD X3D CPU detected ($($Hw.CpuName)): KEEP Xbox Game Bar ENABLED (required for AMD 3D V-Cache core parking) — disable Background AppCapture recording ONLY (Script #3 respects this automatically)."
+    }
+    if ($Hw.IsArm64) {
+        $warnings += "[!] Windows ARM64 CPU detected ($($Hw.CpuName)): Control runs under x64 emulation; prefer -dx11 and expect initial shader translation hitches."
+    }
+    if ($Hw.VbsEnabled) {
+        $warnings += "[i] Windows Core Isolation / Memory Integrity (VBS/HVCI) is ON: if severe CPU micro-stutters persist after CFG Off, test performance with Memory Integrity off."
+    }
+    if ($InstallDir -match 'WindowsApps|XboxGames') {
+        $warnings += "[i] Microsoft Store / Game Pass path detected: WindowsApps sandboxing restricts proxy DLLs (ControlTexturePoolGuard); renderer.ini tweaks still work normally."
     }
     if ($gpuName -match 'Arc\s*[AB]\d{3}|Alchemist|Battlemage') {
         $warnings += "[i] Intel Arc GPU detected ($gpuName): Ensure Resizable BAR (ReBAR) is ENABLED in BIOS and keep Arc drivers updated for Northlight DX12."
@@ -1986,7 +2017,7 @@ if ($gpuBound -and $gpuBound.Count -gt 0) {
     Write-Host "High-Perf GPU  : Bound $($gpuBound -join ', ') strictly to discrete GPU (GpuPreference=2)" -ForegroundColor Gray
 }
 if ($poolGuardInstalled) {
-    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.2.0 (iphlpapi.dll + .ini; .prev.log rotation + opt-in Walkman loader)" -ForegroundColor Green
+    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.2.1 (iphlpapi.dll + .ini; hardened + opt-in Walkman loader)" -ForegroundColor Green
 }
 if ($hw.SyncAdvice) {
     $syncColor = if ($hw.SyncAdvice.IsExact60Sync) { 'Green' } else { 'Yellow' }

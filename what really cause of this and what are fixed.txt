@@ -418,4 +418,20 @@ PART 4: KNOWN IN-GAME GAMEPLAY BUGS, PROGRESSION SOFTLOCKS & WORKAROUNDS
       the background worker thread (never under DllMain loader lock) so players
       who install the separate ControlWalkman.asi custom music player do not
       need a second proxy DLL and stay compatible with winmm.dll mods.
+15. v2.0.0 / PoolGuard v1.2.1 Universal All-Hardware & Binary Hardening:
+    - Fixed CPU topology bug: gated hybrid P/E /affinity strictly to
+      GenuineIntel CPUs (prevents falsely restricting AMD Ryzen dual-CCD X3D
+      or non-Intel topologies).
+    - Fixed AMD Dual-CCD X3D (7900X3D/7950X3D/9900X3D/9950X3D) core parking:
+      Apply-WindowsTweaks Step 4 now disables Background AppCapture ONLY on
+      dual-CCD X3D CPUs while keeping Xbox Game Bar ON (required by
+      amd3dvcache to park the non-cache CCD correctly).
+    - Added full cross-vendor coverage: AMD Adrenalin Anti-Lag / Chill /
+      Enhanced Sync guidance, NVIDIA GTX (DX11 native), Intel/AMD iGPU
+      (<=2.5 GB VRAM -> 70% scaling + dual-channel RAM tip), Windows ARM64
+      Snapdragon X emulation note, Core Isolation / Memory Integrity (VBS/HVCI)
+      stutter check, and Microsoft Store / Game Pass sandbox caveat.
+    - Hardened PoolGuard v1.2.1 (-fvisibility=hidden -s -Wl,--build-id=none
+      -ffile-prefix-map), cutting DLL size to 356,864 bytes with zero symbols
+      or build paths embedded.
 ================================================================================

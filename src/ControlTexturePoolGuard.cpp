@@ -320,7 +320,7 @@ DWORD WINAPI worker_main(LPVOID) {
         MoveFileExW(g_log_path, g_prev_log_path, MOVEFILE_REPLACE_EXISTING);
     }
     Config cfg = load_config();
-    log_line("ControlTexturePoolGuard v1.2.0 attached to %ls (Enabled=%d MinPoolMB=%d BiasLimit=%.2f EnableInDX11=%d LoadWalkmanPlugin=%d)",
+    log_line("ControlTexturePoolGuard v1.2.1 attached to %ls (Enabled=%d MinPoolMB=%d BiasLimit=%.2f EnableInDX11=%d LoadWalkmanPlugin=%d)",
              exe_name, cfg.enabled ? 1 : 0, cfg.min_pool_mb, static_cast<double>(cfg.bias_limit),
              cfg.enable_in_dx11 ? 1 : 0, cfg.load_walkman_plugin ? 1 : 0);
 

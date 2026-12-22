@@ -19,7 +19,7 @@ Write-Host "[1/3] Generating iphlpapi.dll proxy stubs..." -ForegroundColor Cyan
 & python (Join-Path $PSScriptRoot 'gen_iphlpapi_proxy.py') $GenDir
 if ($LASTEXITCODE -ne 0) { throw "Proxy stub generation failed" }
 
-Write-Host "[2/3] Compiling iphlpapi.dll (ControlTexturePoolGuard v1.2.0)..." -ForegroundColor Cyan
+Write-Host "[2/3] Compiling iphlpapi.dll (ControlTexturePoolGuard v1.2.1, hardened)..." -ForegroundColor Cyan
 $objStub = Join-Path $env:TEMP 'iphlpapi_stubs.o'
 $outDll  = Join-Path $OutDir 'iphlpapi.dll'
 $defFile = Join-Path $GenDir 'iphlpapi.def'
@@ -28,8 +28,9 @@ $cppFile = Join-Path $SrcDir 'ControlTexturePoolGuard.cpp'
 & $Cc -c (Join-Path $GenDir 'iphlpapi_stubs.s') -o $objStub
 if ($LASTEXITCODE -ne 0) { throw "Assembly stub compile failed" }
 
-& $Clang -shared -O2 -std=c++17 -Wall -Wextra -Werror `
-    -static-libgcc -static-libstdc++ '-Wl,--subsystem,windows' `
+$PrefixMap = "-ffile-prefix-map=$RepoRoot=."
+& $Clang -shared -O2 -std=c++17 -Wall -Wextra -Werror -fvisibility=hidden $PrefixMap `
+    -static-libgcc -static-libstdc++ -s '-Wl,--subsystem,windows' '-Wl,--build-id=none' `
     $cppFile $objStub $defFile -ladvapi32 -o $outDll
 if ($LASTEXITCODE -ne 0) { throw "C++ DLL compile failed" }
 

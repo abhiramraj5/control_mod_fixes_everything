@@ -282,13 +282,22 @@ if (-not $AutoApplyAll) {
     $applyDvr = ($ansDvr -match '^[Yy]')
 }
 if ($applyDvr) {
-    Save-OriginalRegValue -BackupName 'GameDVR_Enabled' -SourcePath $gameConfigStore -SourceValueName 'GameDVR_Enabled'
+    $isDualCcdX3d = $false
+    try {
+        $cpuInfo = Get-CimInstance Win32_Processor -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($cpuInfo -and $cpuInfo.Name -match '(7900|7950|9900|9950)X3D') { $isDualCcdX3d = $true }
+    } catch {}
     Save-OriginalRegValue -BackupName 'AppCaptureEnabled' -SourcePath $gameDvrKey -SourceValueName 'AppCaptureEnabled'
-    if (-not (Test-Path $gameConfigStore)) { New-Item -Path $gameConfigStore -Force | Out-Null }
     if (-not (Test-Path $gameDvrKey)) { New-Item -Path $gameDvrKey -Force | Out-Null }
-    New-ItemProperty -Path $gameConfigStore -Name GameDVR_Enabled -Value 0 -PropertyType DWord -Force | Out-Null
     New-ItemProperty -Path $gameDvrKey -Name AppCaptureEnabled -Value 0 -PropertyType DWord -Force | Out-Null
-    Write-Host "[OK] Disabled GameDVR / AppCapture background hooks (reverts cleanly on Restore)." -ForegroundColor Green
+    if ($isDualCcdX3d) {
+        Write-Host "[OK] AMD Dual-CCD X3D detected: Disabled Background AppCapture ONLY (kept Xbox Game Bar ON for 3D V-Cache core parking)." -ForegroundColor Green
+    } else {
+        Save-OriginalRegValue -BackupName 'GameDVR_Enabled' -SourcePath $gameConfigStore -SourceValueName 'GameDVR_Enabled'
+        if (-not (Test-Path $gameConfigStore)) { New-Item -Path $gameConfigStore -Force | Out-Null }
+        New-ItemProperty -Path $gameConfigStore -Name GameDVR_Enabled -Value 0 -PropertyType DWord -Force | Out-Null
+        Write-Host "[OK] Disabled GameDVR / AppCapture background hooks (reverts cleanly on Restore)." -ForegroundColor Green
+    }
 } else {
     Write-Host "[Skipped] Xbox Game Bar / GameDVR left unchanged." -ForegroundColor Gray
 }

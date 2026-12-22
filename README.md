@@ -1,12 +1,12 @@
 # Control & Control Ultimate Edition — Universal 1-Click Fix Pack
 
-![Latest Release](https://img.shields.io/badge/release-v1.9.0-2ea44f)
-![PoolGuard](https://img.shields.io/badge/ControlTexturePoolGuard-v1.2.0-0969da)
+![Latest Release](https://img.shields.io/badge/release-v2.0.0-2ea44f)
+![PoolGuard](https://img.shields.io/badge/ControlTexturePoolGuard-v1.2.1-0969da)
 ![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-0078d4)
 ![Stores](https://img.shields.io/badge/Stores-Steam%20%7C%20Epic%20%7C%20GOG-555555)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-**Author:** `razzprime23` | **Download:** [**Latest Release (`v1.9.0`)**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) | **License:** [MIT](LICENSE.txt)
+**Author:** `razzprime23` | **Download:** [**Latest Release (`v2.0.0`)**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) | **License:** [MIT](LICENSE.txt)
 
 A safe, reversible, hardware-aware optimization and stability toolkit for **Control** and **Control Ultimate Edition** (Steam, Epic Games, and GOG — tested through **Update v1.30+ / Build `0.0.518.2177`**).
 
@@ -20,13 +20,13 @@ Engineered to resolve **black screens (`LiveKernelEvent 1b8` & volumetric `NaN` 
 * **Zero Game Binary Tampering:** Never patches or overwrites `Control.exe`, `Control_DX11.exe`, `Control_DX12.exe`, shaders, or `.rmdp` packfiles.
 * **Single Original Steam Shortcut:** Uses your existing *Control Ultimate Edition* Steam Play button / Desktop shortcut only — zero duplicate shortcuts or wrapper `.exe` files.
 * **100% Steam Achievements Safe & Fully Reversible:** Permanent backups are stored inside `backups\` and `<GameFolder>\_control_fixes_backups\`, and **`2-Restore Original Settings.bat`** reverts everything cleanly.
-* **Open-Source `iphlpapi.dll` Notice:** The **optional** DX12 `ControlTexturePoolGuard v1.2.0` proxy DLL (`optional\texture_pool_guard\iphlpapi.dll`) uses standard DLL forwarding + exported tweakable lookup with **zero ReShade, zero overlay hooks, and zero telemetry** (plus an opt-in `LoadWalkmanPlugin=0` default flag for loading `plugins\ControlWalkman.asi` only if installed separately by the user). Full C++ source code and build scripts are included in `src\` and `tools\`. Some antivirus scanners or Nexus Mods temporarily quarantine newly uploaded proxy DLLs while scanning — you can inspect the source, skip installing it (DX11 never needs it), or compile it yourself.
+* **Open-Source `iphlpapi.dll` Notice:** The **optional** DX12 `ControlTexturePoolGuard v1.2.1` proxy DLL (`optional\texture_pool_guard\iphlpapi.dll`, hardened with `-fvisibility=hidden -s --build-id=none -ffile-prefix-map`) uses standard DLL forwarding + exported tweakable lookup with **zero ReShade, zero overlay hooks, and zero telemetry** (plus an opt-in `LoadWalkmanPlugin=0` default flag for loading `plugins\ControlWalkman.asi` only if installed separately by the user). Full C++ source code and build scripts are included in `src\` and `tools\`. Some antivirus scanners or Nexus Mods temporarily quarantine newly uploaded proxy DLLs while scanning — you can inspect the source, skip installing it (DX11 never needs it), or compile it yourself.
 
 ---
 
 ## Quick Start (1-Click)
 
-1. Download **`Control_Universal_Fix_Pack_v1.9.0.zip`** from [**Releases**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) (or clone this repository) and extract it anywhere outside `Program Files`.
+1. Download **`Control_Universal_Fix_Pack_v2.0.0.zip`** from [**Releases**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) (or clone this repository) and extract it anywhere outside `Program Files`.
 2. Close *Control* (and run **Verify integrity of game files** in Steam/Epic/GOG if the game recently crashed).
 3. Double-click **`1-Click Apply Control Fixes.bat`** and choose **`[1]`**.
    * **User-Permission-First:** Runs under standard user permissions and asks you to confirm your *Control* installation folder (auto-detected via Steam/Epic/GOG registry or selectable via Folder Picker / manual paste).
@@ -253,7 +253,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\tools\build_pool_guard.ps
 
 | Version | Key Changes |
 | :--- | :--- |
-| **`v1.9.0`** *(Latest)* | Steam Discussions (`870780`) update: RTX 50-series Blackwell RT warning, broadened HAGS/ReBAR guidance, mechanical **HDD vs SSD** streaming check, `Ultimate Edition` DLC line, `60–90 FPS`/Steam Overlay/shader warm-up/`Alt+Enter` tips, `v1.30` FAQ, Proton note, and **`PoolGuard v1.2.0`** opt-in `LoadWalkmanPlugin=0` loader (default OFF). |
+| **`v2.0.0`** *(Latest)* | **Universal All-Hardware & Binary-Hardening Release:** Gates hybrid P/E `/affinity` strictly to `GenuineIntel`; protects **AMD Dual-CCD X3D (`7900X3D/7950X3D/9900X3D/9950X3D`)** Game Bar (`amd3dvcache` core parking — disables `AppCapture` only!); adds **AMD Anti-Lag/Chill/Enhanced Sync**, **NVIDIA GTX**, **Intel/AMD iGPU (`70%` scaling)**, **ARM64**, **VBS/HVCI**, and **Game Pass** checks; hardens **`PoolGuard v1.2.1`** (`356 KB`, `-fvisibility=hidden -s --build-id=none -ffile-prefix-map`). |
+| **`v1.9.0`** | Steam Discussions (`870780`) update: RTX 50-series Blackwell RT warning, broadened HAGS/ReBAR guidance, mechanical **HDD vs SSD** streaming check, `Ultimate Edition` DLC line, `60–90 FPS`/Steam Overlay/shader warm-up/`Alt+Enter` tips, `v1.30` FAQ, Proton note, and **`PoolGuard v1.2.0`** opt-in `LoadWalkmanPlugin=0` loader (default OFF). |
 | **`v1.8.2`** | Fixed `Launch-Control-Optimized.ps1` escaped-quote regex (`\"\"`) for P-core Steam commands; `PoolGuard v1.1.2` removes redundant `DeleteFileW` after `MoveFileExW` rotation; added *Investigations Sector (`AWE`)* softlock fixes & Dec 21 PTS capture audit (`0` gaps > 25 ms). |
 | **`v1.8.1`** | `PoolGuard v1.1.1` `lpvReserved` loader-lock-safe detach, bool validation for `Volumetric Light:Enable Temporal Blur`, `MinPoolMB` clamping; lossless `OverlayTestMode` backup/restore & `$backupPath` CFA fix; `144 Hz` Alt+Z recording tips. |
 | **`v1.8.0`** | Universal refresh-sync math (`EnumDisplaySettingsW`), `Smooth 60 FPS Best Visuals` (`SpotLights=1`, `Foliage=1`), `PoolGuard v1.1.0` (`.prev.log` rotation, over-budget tags, `<=9 GB` RAM auto-seed), and `CONTROL_ENGINE_KNOWLEDGE_BASE.md`. |
