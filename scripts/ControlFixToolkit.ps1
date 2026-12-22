@@ -1486,6 +1486,24 @@ if ($PCoreMask -gt 0) {
     }
 }
 
+function Get-InstallDiskMediaType {
+    param([string]$InstallDir)
+    if (-not $InstallDir -or $InstallDir.Length -lt 2 -or $InstallDir[1] -ne ':') { return 'Unknown' }
+    try {
+        $drv = $InstallDir.Substring(0, 1)
+        $part = Get-Partition -DriveLetter $drv -ErrorAction Stop | Select-Object -First 1
+        if ($part -and $part.DiskNumber -ne $null) {
+            $phys = Get-PhysicalDisk -ErrorAction Stop | Where-Object { $_.DeviceId -eq [string]$part.DiskNumber } | Select-Object -First 1
+            if ($phys -and $phys.MediaType -and $phys.MediaType -ne 'Unspecified') {
+                return [string]$phys.MediaType
+            }
+            $disk = Get-Disk -Number $part.DiskNumber -ErrorAction SilentlyContinue
+            if ($disk -and $disk.BusType -eq 'NVMe') { return 'SSD' }
+        }
+    } catch {}
+    return 'Unknown'
+}
+
 function Write-DiagnosticReport {
     param($Hw, [string]$InstallDir, $Build, $SteamOpt, $PresetMeta, [string]$BackupFile)
     $gpuLines = if ($Hw.AllGpus -and $Hw.AllGpus.Count -gt 0) {
@@ -1498,20 +1516,31 @@ function Write-DiagnosticReport {
 
     $warnings = @()
     $gpuName = if ($Hw.PrimaryGpu) { $Hw.PrimaryGpu.Name } else { '' }
+    $diskMedia = Get-InstallDiskMediaType -InstallDir $InstallDir
+    $hasAwe = ($InstallDir -and (Test-Path -LiteralPath (Join-Path $InstallDir 'AWEData')))
+    $hasFoundation = ($InstallDir -and (Test-Path -LiteralPath (Join-Path $InstallDir 'TheFoundationData')))
+    $editionTag = if ($hasAwe -and $hasFoundation) { 'Ultimate Edition (Foundation + AWE)' } else { 'Base / Partial DLC' }
     if ($Hw.IsHybridLaptop) {
         $warnings += "[i] Hybrid MUX / Optimus laptop detected: If LiveKernelEvent 1b8 black screens occur with Automatic Display Switching, set Display Mode to Optimus or Dedicated GPU Only and apply the Windows MPO tweak."
     }
-    if ($gpuName -match 'RTX\s*(40|50)\d{2}') {
-        $warnings += "[i] RTX 40/50 Series GPU detected ($gpuName): Cap FPS <= your monitor refresh rate (60-144 FPS) in NVIDIA Control Panel to prevent Northlight high-FPS physics freezes/stutters; switch to DX11 if a driver update causes DX12 RT CTDs."
+    if ($gpuName -match 'RTX\s*50\d{2}') {
+        $warnings += "[!] RTX 50-Series (Blackwell) GPU detected ($gpuName): Known DX12 Ray Tracing hard freezes/resets occur on some driver branches (especially RT Reflections & Transparent Reflections). Keep RT OFF (or Opaque-only), update to the latest Game Ready driver (clean DDU install after GPU upgrades), use High Performance power plan, test HAGS/ReBAR OFF if hard freezes persist, or toggle RT ON only after loading into gameplay."
+    } elseif ($gpuName -match 'RTX\s*40\d{2}') {
+        $warnings += "[i] RTX 40-Series GPU detected ($gpuName): Cap FPS <= your monitor refresh rate (60-90 FPS if using >1000 Hz mice) to prevent Northlight high-FPS physics quirks; if random DX12 combat freezes occur, test HAGS OFF or switch to -dx11."
     }
     if ($Hw.PrimaryGpu -and $Hw.PrimaryGpu.IsAmd) {
         $warnings += "[i] AMD Radeon GPU detected ($gpuName): DLSS is disabled (m_eDLSSQuality=0)."
         if ($Hw.HagsEnabled) {
             $warnings += "[!] Windows HAGS (Hardware-Accelerated GPU Scheduling) is ON: disable HAGS in Windows Graphics Settings if Adrenalin timeouts or DX12 stutters occur, or use -dx11."
         }
+    } elseif ($Hw.HagsEnabled -and $gpuName -match 'RTX\s*(40|50)\d{2}') {
+        $warnings += "[i] Windows HAGS is ON: if hard freezes occur on RTX 40/50 DX12 + RT, test disabling HAGS in Windows Graphics Settings and rebooting."
     }
     if ($gpuName -match 'Arc\s*[AB]\d{3}|Alchemist|Battlemage') {
-        $warnings += "[i] Intel Arc GPU detected ($gpuName): Ensure Resizable BAR (ReBAR) is enabled in BIOS and keep Arc drivers updated for Northlight DX12."
+        $warnings += "[i] Intel Arc GPU detected ($gpuName): Ensure Resizable BAR (ReBAR) is ENABLED in BIOS and keep Arc drivers updated for Northlight DX12."
+    }
+    if ($diskMedia -eq 'HDD') {
+        $warnings += "[!] Control appears to be installed on a mechanical HDD: Northlight texture streaming & sector traversal stutter severely on HDDs. Move Control to an NVMe/SSD via Steam Storage settings if possible."
     }
     if ($Hw.IsUltrawide) {
         $warnings += "[i] Ultrawide display detected ($($Hw.ScreenWidth)x$($Hw.ScreenHeight), aspect $($Hw.AspectRatio)): Control v1.30+ supports 21:9 natively (m_fUltrawideMaxCameraNearReduction=0.75); 32:9 users can add PCGamingWiki aspect-ratio patches if HUD/pillarboxing bothers you."
@@ -1569,6 +1598,7 @@ function Write-DiagnosticReport {
         }
     }
     $warnings += "[i] Type B Black Screen Tip (3D world black while HUD/white outlines stay visible): Press ESC -> Options -> Display -> toggle 'Volumetric Lighting' to flush the fog buffer immediately without restarting. Keep GPU clocks at stock."
+    $warnings += "[i] Steam Community Tip: Wait 1-2 min at the Main Menu after GPU driver updates for shader warm-up; press Alt+Enter (or toggle Fullscreen/Borderless) if transient DX12 audio/traversal stutter loops appear; test Steam Overlay OFF even without NVIDIA Alt+Z if random combat crashes occur."
     $warnings += "[i] Texture Pool Guard Tip: On 8 GB system RAM, single-channel RAM, or 6 GB GPUs with Ray Tracing ON, set MinPoolMB=1024 (or 1280) inside ControlTexturePoolGuard.ini if paging hitches occur."
     if ($Hw.PowerPlanName -match 'Power saver') {
         $warnings += "[!] Windows Power Plan is set to '$($Hw.PowerPlanName)': Switch to 'Balanced' or 'High performance' on AC power to stop micro-stutters and TDR timeouts."
@@ -1589,8 +1619,8 @@ CONTROL ULTIMATE EDITION - UNIVERSAL FIX DIAGNOSTIC REPORT
 Generated: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
 ====================================================================
 GAME INSTALLATION:
-  Path       : $InstallDir
-  Store/Build: $($Build.StoreType) | FileVersion: $($Build.FileVersion) | v1.30+ Pipeline: $($Build.IsV130Plus)
+  Path       : $InstallDir (Storage: $diskMedia)
+  Store/Build: $($Build.StoreType) | $editionTag | FileVersion: $($Build.FileVersion) | v1.30+ Pipeline: $($Build.IsV130Plus)
   Backup File: $backupShown
 
 SYSTEM HARDWARE:
@@ -1839,7 +1869,13 @@ if ($Mode -eq 'Menu') {
         }
         '2' { $chosenPreset = if ($vramVal -lt 4.5) { 'MinSpec4GB_DX11' } else { 'SmoothPerf_DX11' }; $CreateDesktopShortcuts = ($build.StoreType -ne 'Steam') }
         '3' { $chosenPreset = if ($vramVal -ge 7.5) { 'High8GB_DX12' } elseif ($isRtxGpu) { 'Balanced6GB_DX12' } else { 'VanillaSafe6GB_DX11' }; $CreateDesktopShortcuts = ($build.StoreType -ne 'Steam') }
-        '4' { $chosenPreset = if ($isRtxGpu) { 'HighRT8GB_DX12' } else { 'High8GB_DX12' }; $CreateDesktopShortcuts = ($build.StoreType -ne 'Steam') }
+        '4' {
+            $chosenPreset = if ($isRtxGpu) { 'HighRT8GB_DX12' } else { 'High8GB_DX12' }
+            if ($hw.PrimaryGpu -and $hw.PrimaryGpu.Name -match 'RTX\s*50\d{2}') {
+                Write-Host "[!] Note: RTX 50-series Blackwell GPUs can hit DX12 Ray Tracing freezes on certain drivers (Opaque-only selected; use SmoothPerf_DX12 or -dx11 if crashes occur)." -ForegroundColor Yellow
+            }
+            $CreateDesktopShortcuts = ($build.StoreType -ne 'Steam')
+        }
         '5' {
             Write-Host "`nAll Presets:" -ForegroundColor Cyan
             Write-Host "  1) SmoothPerf_DX12     - Smooth 60 FPS Best Visuals (DX12 + 83% DLSS Anti-Fizzle, Ultra LOD, High Shadows, SpotLights/Foliage ON)"
@@ -1950,7 +1986,7 @@ if ($gpuBound -and $gpuBound.Count -gt 0) {
     Write-Host "High-Perf GPU  : Bound $($gpuBound -join ', ') strictly to discrete GPU (GpuPreference=2)" -ForegroundColor Gray
 }
 if ($poolGuardInstalled) {
-    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.1.2 (iphlpapi.dll + .ini; .prev.log rotation ON)" -ForegroundColor Green
+    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.2.0 (iphlpapi.dll + .ini; .prev.log rotation + opt-in Walkman loader)" -ForegroundColor Green
 }
 if ($hw.SyncAdvice) {
     $syncColor = if ($hw.SyncAdvice.IsExact60Sync) { 'Green' } else { 'Yellow' }

@@ -50,6 +50,7 @@ using get_video_memory_fn = void(__cdecl *)(uint64_t &, uint64_t &);
 struct Config {
     bool enabled = true;
     bool enable_in_dx11 = false;
+    bool load_walkman_plugin = false; // Opt-in only: loads plugins\ControlWalkman.asi off worker thread
     int32_t min_pool_mb = -1; // -1 = Auto from DXGI budget, 0 = leave game untouched, >0 = explicit floor MB
     float bias_limit = -1.0f; // -1 = leave game limit (10.0), >=0 = clamp max mip bias
     uint32_t poll_ms = 250;
@@ -154,6 +155,8 @@ void write_default_ini() {
         "BiasLimit=-1\r\n"
         "; EnableInDX11: 0 = Off (DX11 never shrinks its texture pool), 1 = Also lift DX11 pool floor\r\n"
         "EnableInDX11=0\r\n"
+        "; LoadWalkmanPlugin: 0 = Off (default), 1 = Load optional plugins\\ControlWalkman.asi\r\n"
+        "LoadWalkmanPlugin=0\r\n"
         "PollMs=250\r\n"
         "LogIntervalSec=10\r\n";
     HANDLE h = CreateFileW(g_ini_path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
@@ -170,6 +173,7 @@ Config load_config() {
     write_default_ini();
     c.enabled = GetPrivateProfileIntW(L"PoolGuard", L"Enabled", 1, g_ini_path) != 0;
     c.enable_in_dx11 = GetPrivateProfileIntW(L"PoolGuard", L"EnableInDX11", 0, g_ini_path) != 0;
+    c.load_walkman_plugin = GetPrivateProfileIntW(L"PoolGuard", L"LoadWalkmanPlugin", 0, g_ini_path) != 0;
     c.min_pool_mb = static_cast<int32_t>(GetPrivateProfileIntW(L"PoolGuard", L"MinPoolMB", -1, g_ini_path));
     if (c.min_pool_mb < -1)
         c.min_pool_mb = -1;
@@ -278,6 +282,28 @@ bool locate_targets(get_tweakable_fn get_tweak, Targets &t) {
     return true;
 }
 
+void maybe_load_walkman_plugin() {
+    wchar_t dir[MAX_PATH] = {};
+    GetModuleFileNameW(nullptr, dir, MAX_PATH);
+    wchar_t *slash = std::wcsrchr(dir, L'\\');
+    if (!slash)
+        return;
+    slash[1] = L'\0';
+    wchar_t asi_path[MAX_PATH] = {};
+    std::swprintf(asi_path, MAX_PATH, L"%lsplugins\\ControlWalkman.asi", dir);
+    DWORD attr = GetFileAttributesW(asi_path);
+    if (attr == INVALID_FILE_ATTRIBUTES || (attr & FILE_ATTRIBUTE_DIRECTORY)) {
+        log_line("LoadWalkmanPlugin=1, but plugins\\ControlWalkman.asi not found; skipping.");
+        return;
+    }
+    HMODULE mod = LoadLibraryW(asi_path);
+    if (mod) {
+        log_line("Loaded optional plugin: plugins\\ControlWalkman.asi (base=0x%p)", static_cast<void *>(mod));
+    } else {
+        log_line("WARNING: Failed to load plugins\\ControlWalkman.asi (err=%lu)", GetLastError());
+    }
+}
+
 DWORD WINAPI worker_main(LPVOID) {
     wchar_t exe_path[MAX_PATH] = {};
     GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
@@ -294,9 +320,14 @@ DWORD WINAPI worker_main(LPVOID) {
         MoveFileExW(g_log_path, g_prev_log_path, MOVEFILE_REPLACE_EXISTING);
     }
     Config cfg = load_config();
-    log_line("ControlTexturePoolGuard v1.1.2 attached to %ls (Enabled=%d MinPoolMB=%d BiasLimit=%.2f EnableInDX11=%d)",
+    log_line("ControlTexturePoolGuard v1.2.0 attached to %ls (Enabled=%d MinPoolMB=%d BiasLimit=%.2f EnableInDX11=%d LoadWalkmanPlugin=%d)",
              exe_name, cfg.enabled ? 1 : 0, cfg.min_pool_mb, static_cast<double>(cfg.bias_limit),
-             cfg.enable_in_dx11 ? 1 : 0);
+             cfg.enable_in_dx11 ? 1 : 0, cfg.load_walkman_plugin ? 1 : 0);
+
+    // Safely load optional ControlWalkman.asi off DllMain (works on both DX12 and DX11 if opted in).
+    if (cfg.load_walkman_plugin && !g_stopping.load()) {
+        maybe_load_walkman_plugin();
+    }
 
     if (!cfg.enabled) {
         log_line("Disabled via ControlTexturePoolGuard.ini; exiting cleanly.");

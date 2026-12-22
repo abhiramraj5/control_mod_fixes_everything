@@ -398,4 +398,24 @@ PART 4: KNOWN IN-GAME GAMEPLAY BUGS, PROGRESSION SOFTLOCKS & WORKAROUNDS
       clear both Eagle Limited & Fra Mauro wings for "The Third Thing" before
       checking the intercom; avoid Alt-Tab during AWE triggers; quit to Main
       Menu & reload or verify files if "A Dark Place" / elevator triggers stall.
+14. v1.9.0 / PoolGuard v1.2.0 Steam Community (870780) & Opt-In Plugin Loader:
+    - Addressed recurring Dec 2026 Steam Discussions issues ("FIX DX12",
+      "STUTTER", "crash RAY TRACING rtx 5070ti", "Odd FPS behavior", and v1.30
+      ray-tracing/HDR FAQ):
+      * RTX 50-series Blackwell GPUs can hard-freeze/reset (nvlddmkm) under
+        DX12 Ray Tracing (especially RT Reflections & Transparent Reflections).
+        Toolkit now emits dedicated RTX 50xx guidance (RT Off / Opaque-only,
+        clean DDU driver check, High Perf power plan, HAGS/ReBAR toggle test,
+        or enable RT after loading into gameplay).
+      * Added read-only HDD vs SSD/NVMe install detection (Get-Partition +
+        Get-PhysicalDisk) because mechanical HDDs break Northlight streaming.
+      * Added Ultimate Edition DLC check (AWEData + TheFoundationData), 1-2 min
+        post-driver shader warm-up tip, Alt+Enter traversal recovery tip,
+        Steam Overlay combat-crash test tip, 60-90 FPS cap for >1000 Hz mice,
+        v1.30 FAQ (native HDR / 10-bit SDR / Ultra RT / 48:9 Ultrawide + FOV),
+        and Steam Deck / Linux Proton Experimental black-screen note.
+    - PoolGuard v1.2.0 adds optional LoadWalkmanPlugin=0 (OFF by default) on
+      the background worker thread (never under DllMain loader lock) so players
+      who install the separate ControlWalkman.asi custom music player do not
+      need a second proxy DLL and stay compatible with winmm.dll mods.
 ================================================================================

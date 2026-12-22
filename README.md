@@ -1,12 +1,12 @@
 # Control & Control Ultimate Edition — Universal 1-Click Fix Pack
 
-![Latest Release](https://img.shields.io/badge/release-v1.8.2-2ea44f)
-![PoolGuard](https://img.shields.io/badge/ControlTexturePoolGuard-v1.1.2-0969da)
+![Latest Release](https://img.shields.io/badge/release-v1.9.0-2ea44f)
+![PoolGuard](https://img.shields.io/badge/ControlTexturePoolGuard-v1.2.0-0969da)
 ![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-0078d4)
 ![Stores](https://img.shields.io/badge/Stores-Steam%20%7C%20Epic%20%7C%20GOG-555555)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-**Author:** `razzprime23` | **Download:** [**Latest Release (`v1.8.2`)**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) | **License:** [MIT](LICENSE.txt)
+**Author:** `razzprime23` | **Download:** [**Latest Release (`v1.9.0`)**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) | **License:** [MIT](LICENSE.txt)
 
 A safe, reversible, hardware-aware optimization and stability toolkit for **Control** and **Control Ultimate Edition** (Steam, Epic Games, and GOG — tested through **Update v1.30+ / Build `0.0.518.2177`**).
 
@@ -20,17 +20,17 @@ Engineered to resolve **black screens (`LiveKernelEvent 1b8` & volumetric `NaN` 
 * **Zero Game Binary Tampering:** Never patches or overwrites `Control.exe`, `Control_DX11.exe`, `Control_DX12.exe`, shaders, or `.rmdp` packfiles.
 * **Single Original Steam Shortcut:** Uses your existing *Control Ultimate Edition* Steam Play button / Desktop shortcut only — zero duplicate shortcuts or wrapper `.exe` files.
 * **100% Steam Achievements Safe & Fully Reversible:** Permanent backups are stored inside `backups\` and `<GameFolder>\_control_fixes_backups\`, and **`2-Restore Original Settings.bat`** reverts everything cleanly.
-* **Open-Source `iphlpapi.dll` Notice:** The **optional** DX12 `ControlTexturePoolGuard v1.1.2` proxy DLL (`optional\texture_pool_guard\iphlpapi.dll`) uses standard DLL forwarding + exported tweakable lookup with **zero ReShade, zero overlay hooks, and zero telemetry**. Full C++ source code and build scripts are included in `src\` and `tools\`. Some antivirus scanners or Nexus Mods temporarily quarantine newly uploaded proxy DLLs while scanning — you can inspect the source, skip installing it (DX11 never needs it), or compile it yourself.
+* **Open-Source `iphlpapi.dll` Notice:** The **optional** DX12 `ControlTexturePoolGuard v1.2.0` proxy DLL (`optional\texture_pool_guard\iphlpapi.dll`) uses standard DLL forwarding + exported tweakable lookup with **zero ReShade, zero overlay hooks, and zero telemetry** (plus an opt-in `LoadWalkmanPlugin=0` default flag for loading `plugins\ControlWalkman.asi` only if installed separately by the user). Full C++ source code and build scripts are included in `src\` and `tools\`. Some antivirus scanners or Nexus Mods temporarily quarantine newly uploaded proxy DLLs while scanning — you can inspect the source, skip installing it (DX11 never needs it), or compile it yourself.
 
 ---
 
 ## Quick Start (1-Click)
 
-1. Download **`Control_Universal_Fix_Pack_v1.8.2.zip`** from [**Releases**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) (or clone this repository) and extract it anywhere outside `Program Files`.
+1. Download **`Control_Universal_Fix_Pack_v1.9.0.zip`** from [**Releases**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) (or clone this repository) and extract it anywhere outside `Program Files`.
 2. Close *Control* (and run **Verify integrity of game files** in Steam/Epic/GOG if the game recently crashed).
 3. Double-click **`1-Click Apply Control Fixes.bat`** and choose **`[1]`**.
    * **User-Permission-First:** Runs under standard user permissions and asks you to confirm your *Control* installation folder (auto-detected via Steam/Epic/GOG registry or selectable via Folder Picker / manual paste).
-   * **Hardware-Aware & Refresh-Sync Audit (`v1.8.2`):** Automatically detects **true 64-bit GPU VRAM**, **system RAM**, **battery vs AC power**, **DPI-independent native resolution & ALL supported refresh rates (Hz)**, **Windows HDR state**, **NVIDIA App Global DLSS Override**, and **Intel hybrid P-cores vs E-cores** — then gives plain-English exact sync guidance (`60 Hz` `1:1` / `120 Hz` `2:1` / `72 FPS` on fixed `144 Hz`) plus NVIDIA Alt+Z 60 FPS recording cadence tips.
+   * **Hardware-Aware & Refresh-Sync Audit (`v1.9.0`):** Automatically detects **true 64-bit GPU VRAM**, **system RAM**, **SSD vs mechanical HDD install**, **Ultimate Edition DLCs (`AWEData` + `TheFoundationData`)**, **battery vs AC power**, **DPI-independent native resolution & ALL supported refresh rates (Hz)**, **Windows HDR state**, **RTX 50-series / Blackwell RT crash risk**, **HAGS / ReBAR vendor rules**, **NVIDIA App Global DLSS Override**, and **Intel hybrid P-cores vs E-cores** — then gives plain-English exact sync guidance (`60 Hz` `1:1` / `120 Hz` `2:1` / `72 FPS` on fixed `144 Hz`) plus NVIDIA Alt+Z 60 FPS recording cadence tips.
    * **Preset Selection:** Pick **`[1] Smooth Playback & Max FPS`** (recommended: *Smooth 60 FPS Best Visuals* with `SpotLights=1` & `Foliage=1`), Pure DX11, Balanced, High/RT, or any exact preset manually (`1`–`8`).
    * **Automatic Backups & Optional DX12 Texture Pool Guard (`v1.1.2`):** Backs up `renderer.ini` permanently in `backups\` and `<GameFolder>\_control_fixes_backups\`, and offers the optional zero-ReShade **`ControlTexturePoolGuard` (`iphlpapi.dll`)** for DX12 to **permanently stop blurry fast-travel / puzzle textures** (`4 GB → 1024 MB`, `6 GB → 1536 MB`, `8 GB → 2048 MB`, `12 GB+ → 3072 MB`, auto-seeds `MinPoolMB=1024` on `<=9 GB` RAM systems, validates `Volumetric Light:Enable Temporal Blur`, clamps `MinPoolMB` typos, skips loader-lock thread join on process exit, and safely rotates `.prev.log` without deleting locked logs; 100% removed by Script #2).
    * **Steam-Unified Launch Options (Zero Extra Shortcuts):** Keeps **ONLY your original `Control Ultimate Edition` Steam shortcut**. On **Intel Hybrid P+E CPUs (`12th/13th/14th Gen / Core Ultra`)**, generates `cmd /c start "" /b /wait /affinity <HEX> %command% -dx12` (so Windows pins P-cores automatically). On **AMD Ryzen & standard CPUs (`11th Gen or older`)**, sets plain `-dx12` / `-dx11` (no `/affinity` needed!). Standalone `launchers\` are generated only for Epic/GOG users.
@@ -148,6 +148,7 @@ Installed automatically (with `[Y/N]` confirmation) when selecting a DX12 preset
 | `MinPoolMB` | `-1` | `-1` = Auto from DXGI VRAM budget (`4 GB→1024`, `6 GB→1536`, `8 GB→2048`, `12 GB+→3072 MB`); `0` = Leave stock `100 MB` floor; `>=256` = Custom floor in MB *(invalid typos `< -1` clamp to `-1`; `1..255` clamp to `256`)*. Toolkit auto-seeds `1024` on `<=9 GB` RAM PCs; lower to `1024` or `1280` manually if paging occurs with 6 GB RT On. |
 | `BiasLimit` | `-1` | `-1` = Stock `10.0` mips limit; `0.0..4.0` = Optional max mip-blur cap (`0.0` forces sharpest textures, may hitch if VRAM overflows). |
 | `EnableInDX11` | `0` | `0` = Off (recommended — DX11 has no pool-shrink bug); `1` = Also lift DX11 pool floor. |
+| `LoadWalkmanPlugin` | `0` | `0` = Off (default); `1` = Safely loads optional `plugins\ControlWalkman.asi` off the worker thread (if installed separately). |
 | `PollMs` | `250` | Worker poll interval in milliseconds. |
 | `LogIntervalSec` | `10` | Seconds between telemetry entries in `ControlTexturePoolGuard.log`. |
 
@@ -240,6 +241,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\tools\build_pool_guard.ps
 * **Black screen with NO HUD/Pause menu (Type A):** Run Script #3 Step 2 (`OverlayTestMode = 5`), reboot once, and verify `m_eAllowHDR: 0` on SDR monitors.
 * **Pitch-black 3D scene while HUD & white outlines stay sharp (Type B):** Press `ESC → Options → Display → toggle Volumetric Lighting` (instant buffer flush without restarting). Keep GPU clocks at stock.
 * **Minor stutter while recording 60 FPS with NVIDIA Alt+Z:** Set Windows Display Refresh to **`60 Hz`** (or `120 Hz`) before launching and turn **ShadowPlay Desktop Capture OFF** (avoids `144 ÷ 60 = 2.4` uneven pulldown).
+* **"Does *Control Ultimate Edition* on Steam already include the ray tracing & HDR fixes?"** **Yes.** Remedy's March 2025 **v1.30** update (`0.0.518.2177`) natively added **HDR**, **10-bit SDR**, the **Ultra Ray Tracing preset**, **21:9/48:9 ultrawide + FOV slider**, updated **DLSS/DLAA**, and the Kojima side mission — avoid outdated 2020–2024 HDR/RT patches, legacy `xinput1_4.dll` loaders, or risky Steam Console depot rollbacks.
+* **RTX 50-Series (`5060–5090`) Ray Tracing hard freezes / `nvlddmkm` resets:** Disable **RT Reflections / Transparent Reflections** (or use **Opaque-only** / `-dx11`), ensure clean updated Game Ready drivers (DDU if upgrading GPUs), test **HAGS / ReBAR OFF** if freezes persist, or toggle RT ON after loading into gameplay.
+* **Steam Deck / Linux Proton black screen after logos:** Select **Proton Experimental** (or recent Proton stable) under *Steam Properties → Compatibility* and ensure an online connection on first launch.
 * **Antivirus / Windows Defender flags `iphlpapi.dll`:** Standard heuristic warning for unsigned proxy DLLs. Inspect `src\ControlTexturePoolGuard.cpp`, rebuild locally with `tools\build_pool_guard.ps1`, or switch to **`SmoothPerf_DX11`** (does not use `iphlpapi.dll`).
 * **Opening a GitHub Issue:** Go to [Issues](https://github.com/abhiramraj5/control_mod_fixes_everything/issues) and share your **GPU + VRAM size**, **RAM**, **monitor Hz**, **DX11 vs DX12**, **Windows 10/11 build**, and **relevant lines from `ControlTexturePoolGuard.log` / `.prev.log`**. *(Remove personal Windows usernames, paths, and Steam IDs before posting!)*
 
@@ -249,7 +253,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\tools\build_pool_guard.ps
 
 | Version | Key Changes |
 | :--- | :--- |
-| **`v1.8.2`** *(Latest)* | Fixed `Launch-Control-Optimized.ps1` escaped-quote regex (`\"\"`) for P-core Steam commands; `PoolGuard v1.1.2` removes redundant `DeleteFileW` after `MoveFileExW` rotation; added *Investigations Sector (`AWE`)* softlock fixes & Dec 21 PTS capture audit (`0` gaps > 25 ms). |
+| **`v1.9.0`** *(Latest)* | Steam Discussions (`870780`) update: RTX 50-series Blackwell RT warning, broadened HAGS/ReBAR guidance, mechanical **HDD vs SSD** streaming check, `Ultimate Edition` DLC line, `60–90 FPS`/Steam Overlay/shader warm-up/`Alt+Enter` tips, `v1.30` FAQ, Proton note, and **`PoolGuard v1.2.0`** opt-in `LoadWalkmanPlugin=0` loader (default OFF). |
+| **`v1.8.2`** | Fixed `Launch-Control-Optimized.ps1` escaped-quote regex (`\"\"`) for P-core Steam commands; `PoolGuard v1.1.2` removes redundant `DeleteFileW` after `MoveFileExW` rotation; added *Investigations Sector (`AWE`)* softlock fixes & Dec 21 PTS capture audit (`0` gaps > 25 ms). |
 | **`v1.8.1`** | `PoolGuard v1.1.1` `lpvReserved` loader-lock-safe detach, bool validation for `Volumetric Light:Enable Temporal Blur`, `MinPoolMB` clamping; lossless `OverlayTestMode` backup/restore & `$backupPath` CFA fix; `144 Hz` Alt+Z recording tips. |
 | **`v1.8.0`** | Universal refresh-sync math (`EnumDisplaySettingsW`), `Smooth 60 FPS Best Visuals` (`SpotLights=1`, `Foliage=1`), `PoolGuard v1.1.0` (`.prev.log` rotation, over-budget tags, `<=9 GB` RAM auto-seed), and `CONTROL_ENGINE_KNOWLEDGE_BASE.md`. |
 | **`v1.7.0`** | Introduced zero-ReShade `ControlTexturePoolGuard` (`iphlpapi.dll`) fixing DX12 `~100 MB` one-way texture pool collapse. |

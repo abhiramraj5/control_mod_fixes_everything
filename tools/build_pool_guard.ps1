@@ -19,7 +19,7 @@ Write-Host "[1/3] Generating iphlpapi.dll proxy stubs..." -ForegroundColor Cyan
 & python (Join-Path $PSScriptRoot 'gen_iphlpapi_proxy.py') $GenDir
 if ($LASTEXITCODE -ne 0) { throw "Proxy stub generation failed" }
 
-Write-Host "[2/3] Compiling iphlpapi.dll (ControlTexturePoolGuard v1.1.2)..." -ForegroundColor Cyan
+Write-Host "[2/3] Compiling iphlpapi.dll (ControlTexturePoolGuard v1.2.0)..." -ForegroundColor Cyan
 $objStub = Join-Path $env:TEMP 'iphlpapi_stubs.o'
 $outDll  = Join-Path $OutDir 'iphlpapi.dll'
 $defFile = Join-Path $GenDir 'iphlpapi.def'
@@ -55,6 +55,8 @@ if (-not (Test-Path $iniPath)) {
         "BiasLimit=-1"
         "; EnableInDX11: 0 = Off (DX11 never shrinks its texture pool), 1 = Also lift DX11 pool floor"
         "EnableInDX11=0"
+        "; LoadWalkmanPlugin: 0 = Off (default), 1 = Load optional plugins\ControlWalkman.asi"
+        "LoadWalkmanPlugin=0"
         "PollMs=250"
         "LogIntervalSec=10"
     ) | Set-Content -LiteralPath $iniPath -Encoding ASCII
