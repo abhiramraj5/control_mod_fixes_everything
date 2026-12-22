@@ -435,3 +435,32 @@ PART 4: KNOWN IN-GAME GAMEPLAY BUGS, PROGRESSION SOFTLOCKS & WORKAROUNDS
       -ffile-prefix-map), cutting DLL size to 356,864 bytes with zero symbols
       or build paths embedded.
 ================================================================================
+
+
+--------------------------------------------------------------------------------
+UPDATE v2.1.0 — OPT-IN COMPANION MOD: FBC WALKMAN: ASTRAL TAPE DECK
+--------------------------------------------------------------------------------
+- Why the Custom Music Player Is Kept Optional & Separate:
+  * Control Universal Fix Pack stays 100% focused on stability, black screens,
+    texture pool collapse, stutter removal, and hardware-matched presets.
+  * Bundling an audio plugin DLL directly inside the core fix pack would force
+    extra hooks and AV quarantine noise on vanilla-music players.
+  * Instead, ControlTexturePoolGuard v1.2.1 (iphlpapi.dll) keeps
+    LoadWalkmanPlugin=0 (OFF) by default, and Toolkit v2.1.0 adds a clear
+    interactive choice (Menu [5], Step [1] prompt, and -Mode Walkman
+    -WalkmanMode On|Off|Skip) that explains the mod, creates the user's
+    Music\My_Playlist\ folder, flips LoadWalkmanPlugin=1 only when requested
+    and ControlWalkman.asi is present, and links directly to the official MIT
+    release (zero silent downloads).
+- Companion Release: FBC Walkman: Astral Tape Deck (v0.5.0)
+  https://github.com/abhiramraj5/control-fbc-walkman-astral-tape-deck/releases/latest
+  * Exclusive to SHUM 1 + SHUM 2 (all arcade modes EXCEPT Ashtray Maze) and
+    Jukebox (Expeditions). Free-roam stays completely silent & untouched.
+  * Holding 'F' opens "Select your own song" with a one-click "Native" skip
+    button and SFX-safe recommended presets (Quiet 35%, Balanced* 55%, Loud 75%,
+    no slider) so dodge/shield/evade/levitate/pickup SFX stay crisp.
+  * Double-locked Ashtray Maze protection (Take Control untouched), 3.0s intro
+    wait + 1.5s fade-in, 1.2s fade-out, zero copyrighted audio bundled, 100%
+    Steam Achievements safe.
+  * Script #2 (Restore) removes PoolGuard cleanly while preserving any user
+    Music\ library untouched.

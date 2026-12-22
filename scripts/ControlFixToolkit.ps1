@@ -11,10 +11,12 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Menu', 'Auto', 'Restore', 'Preset', 'Launchers')]
+    [ValidateSet('Menu', 'Auto', 'Restore', 'Preset', 'Launchers', 'Walkman')]
     [string]$Mode = 'Menu',
     [ValidateSet('Auto', 'SmoothPerf_DX12', 'SmoothPerf_DX11', 'MinSpec4GB_DX11', 'Balanced6GB_DX12', 'VanillaSafe6GB_DX11', 'High8GB_DX12', 'HighRT8GB_DX12', 'NativeDLAA_DX12')]
     [string]$Preset = 'Auto',
+    [ValidateSet('Prompt', 'On', 'Off', 'Skip')]
+    [string]$WalkmanMode = 'Prompt',
     [string]$GamePath = '',
     [switch]$CreateDesktopShortcuts,
     [switch]$NoPause
@@ -1765,6 +1767,9 @@ function Invoke-Restore {
     if (Remove-TexturePoolGuard -InstallDir $InstallDir) {
         Write-Host "[OK] Removed ControlTexturePoolGuard (iphlpapi.dll + INI/log)." -ForegroundColor Green
     }
+    if ($InstallDir -and (Test-Path -LiteralPath (Join-Path $InstallDir 'plugins\ControlWalkman.asi'))) {
+        Write-Host "[i] Optional FBC Walkman (plugins\ControlWalkman.asi) & your Music\ folder were left untouched." -ForegroundColor Gray
+    }
 
     Restore-WindowsGpuPreference
     $removedLnks = Remove-DuplicateDesktopShortcuts
@@ -1780,6 +1785,105 @@ function Invoke-Restore {
     }
     Write-Host ""
     Write-Host "If you also applied Windows CFG / MPO tweaks via script #3, run script #3 and choose Restore." -ForegroundColor Cyan
+}
+
+function Configure-OptionalWalkman {
+    param(
+        [string]$InstallDir,
+        [ValidateSet('Prompt', 'On', 'Off', 'Skip')]
+        [string]$RequestedMode = 'Prompt'
+    )
+    $result = [PSCustomObject]@{ Configured = $false; Enabled = $false; AsiPresent = $false; StatusText = 'Unchanged' }
+    if (-not $InstallDir -or $RequestedMode -eq 'Skip') { return $result }
+
+    $walkmanUrl = 'https://github.com/abhiramraj5/control-fbc-walkman-astral-tape-deck/releases/latest'
+    $iniPath = Join-Path $InstallDir 'ControlTexturePoolGuard.ini'
+    $asiPath = Join-Path $InstallDir 'plugins\ControlWalkman.asi'
+    $musicDir = Join-Path $InstallDir 'plugins\ControlWalkman\Music\My_Playlist'
+    $asiPresent = Test-Path -LiteralPath $asiPath
+    $result.AsiPresent = $asiPresent
+
+    if (-not (Test-Path -LiteralPath $iniPath)) {
+        if ($RequestedMode -eq 'Prompt') {
+            Write-Host ""
+            Write-Host "Optional Companion Mod: FBC Walkman - Astral Tape Deck" -ForegroundColor Cyan
+            Write-Host "  (Requires ControlTexturePoolGuard iphlpapi.dll to be installed on DX12 first.)" -ForegroundColor Gray
+            Write-Host "  Download / Info: $walkmanUrl" -ForegroundColor Gray
+        }
+        $result.StatusText = 'PoolGuard INI not present (DX11 or skipped)'
+        return $result
+    }
+
+    $curText = Get-Content -LiteralPath $iniPath -Raw
+    $currentlyOn = ($curText -match '(?m)^\s*LoadWalkmanPlugin\s*=\s*1\b')
+    $wantEnable = $currentlyOn
+
+    if ($RequestedMode -eq 'On') {
+        $wantEnable = $true
+    } elseif ($RequestedMode -eq 'Off') {
+        $wantEnable = $false
+    } else {
+        Write-Host ""
+        Write-Host "Optional Custom Music Player: FBC Walkman - Astral Tape Deck (v0.5.0)" -ForegroundColor Cyan
+        Write-Host "  - Exclusive to SHUM 1 + SHUM 2 (all arcade modes EXCEPT Ashtray Maze) & Jukebox (Expeditions)" -ForegroundColor Gray
+        Write-Host "  - Hold 'F' on SHUM / Jukebox to open 'Select your own song' (+ Native skip button)" -ForegroundColor Gray
+        Write-Host "  - Smooth 3.0s intro wait + 1.5s fade-in, 1.2s fade-out, Quiet / Balanced* / Loud SFX-safe presets" -ForegroundColor Gray
+        Write-Host "  - 100% optional, zero copyrighted audio bundled, 100% Steam Achievements safe" -ForegroundColor Gray
+        Write-Host "  - Current status: LoadWalkmanPlugin=$(if ($currentlyOn) { '1 (ON)' } else { '0 (OFF)' }) | Plugin DLL: $(if ($asiPresent) { 'Installed' } else { 'Not installed yet' })" -ForegroundColor Gray
+        Write-Host ""
+        Write-Host "  [1] Keep OFF (Default - Vanilla Game Music Only)" -ForegroundColor White
+        Write-Host "  [2] Enable FBC Walkman: Astral Tape Deck (LoadWalkmanPlugin=1)" -ForegroundColor White
+        if (-not $asiPresent) {
+            Write-Host "  [O] Open Official Download Page on GitHub (separate MIT mod, no silent download)" -ForegroundColor White
+        }
+        $wAns = Read-Host "  Choose option (Enter = $(if ($currentlyOn) { '2' } else { '1' }))"
+        if ([string]::IsNullOrWhiteSpace($wAns)) {
+            $wantEnable = $currentlyOn
+        } elseif ($wAns -match '^[Oo]') {
+            try { Start-Process $walkmanUrl } catch {}
+            Write-Host "  [OK] Opened $walkmanUrl" -ForegroundColor Green
+            Write-Host "  Extract plugins\ControlWalkman.asi into your Control folder, then re-run Option [5] to enable." -ForegroundColor Gray
+            $result.StatusText = 'Opened official GitHub release page'
+            return $result
+        } else {
+            $wantEnable = ($wAns -eq '2')
+        }
+    }
+
+    if ($wantEnable -and (-not $asiPresent) -and $RequestedMode -eq 'Prompt') {
+        Write-Host ""
+        Write-Host "  [!] ControlWalkman.asi is not in plugins\ yet (this Fix Pack keeps audio plugins separate)." -ForegroundColor Yellow
+        Write-Host "      1. Download FBC_Walkman_Astral_Tape_Deck_v0.5.0.zip from:" -ForegroundColor Gray
+        Write-Host "         $walkmanUrl" -ForegroundColor White
+        Write-Host "      2. Extract its plugins\ folder into: $InstallDir" -ForegroundColor Gray
+        Write-Host "      3. Drop your own .mp3/.flac/.wav/.ogg/.m4a songs into: $musicDir" -ForegroundColor Gray
+        $openAns = Read-Host "      Open the official GitHub Releases page now? [Y/N]"
+        if ($openAns -match '^[Yy]') {
+            try { Start-Process $walkmanUrl } catch {}
+        }
+        New-Item -ItemType Directory -Force -Path $musicDir | Out-Null
+        $wantEnable = $false
+        $result.StatusText = 'OFF safely until ControlWalkman.asi is extracted (Music folder ready)'
+    } else {
+        $result.StatusText = if ($wantEnable) { 'ON (LoadWalkmanPlugin=1)' } else { 'OFF (Vanilla game music)' }
+    }
+
+    $targetVal = if ($wantEnable) { '1' } else { '0' }
+    if ($curText -match '(?m)^\s*LoadWalkmanPlugin\s*=\s*\d+') {
+        $newText = [regex]::Replace($curText, '(?m)^\s*LoadWalkmanPlugin\s*=\s*\d+', "LoadWalkmanPlugin=$targetVal")
+    } else {
+        $newText = $curText.TrimEnd() + "`r`nLoadWalkmanPlugin=$targetVal`r`n"
+    }
+    [System.IO.File]::WriteAllText($iniPath, $newText, (New-Object System.Text.UTF8Encoding($false)))
+    if ($wantEnable) {
+        New-Item -ItemType Directory -Force -Path $musicDir | Out-Null
+        Write-Host "  [OK] Enabled FBC Walkman (LoadWalkmanPlugin=1). Songs folder: $musicDir" -ForegroundColor Green
+    } else {
+        Write-Host "  [OK] FBC Walkman set to OFF (LoadWalkmanPlugin=0 — vanilla game music only)." -ForegroundColor Gray
+    }
+    $result.Configured = $true
+    $result.Enabled = $wantEnable
+    return $result
 }
 
 function Invoke-CleanForPublicShare {
@@ -1808,8 +1912,9 @@ if ($Mode -eq 'Menu') {
     Write-Host "  [2] Apply Windows Stability Tweaks Only (CFG Off + Optional MPO Fix - Admin UAC)"
     Write-Host "  [3] Restore Original Settings (Uninstall)"
     Write-Host "  [4] Clean Personal Backups/Reports Before Sharing Publicly"
+    Write-Host "  [5] Configure Optional Custom Music Player (FBC Walkman: Astral Tape Deck)"
     Write-Host "  [0] Exit"
-    $topChoice = Read-Host "`nSelect an option [1-4, 0]"
+    $topChoice = Read-Host "`nSelect an option [1-5, 0]"
     switch ($topChoice) {
         '2' {
             $adminScript = Join-Path $ScriptRoot 'Apply-WindowsTweaks.ps1'
@@ -1832,6 +1937,12 @@ if ($Mode -eq 'Menu') {
             if (-not $NoPause) { Read-Host "Press Enter to exit" }
             exit 0
         }
+        '5' {
+            $installDir = Select-ControlInstallPathInteractive -AutoDetectedPath $autoDir
+            [void](Configure-OptionalWalkman -InstallDir $installDir -RequestedMode 'Prompt')
+            if (-not $NoPause) { Read-Host "Press Enter to exit" }
+            exit 0
+        }
         '0' { exit 0 }
     }
     $installDir = Select-ControlInstallPathInteractive -AutoDetectedPath $autoDir
@@ -1848,6 +1959,12 @@ $steamOpt = Get-SteamLaunchOptionStatus
 
 if ($Mode -eq 'Restore') {
     Invoke-Restore -InstallDir $installDir
+    if (-not $NoPause) { Read-Host "Press Enter to exit" }
+    exit 0
+}
+
+if ($Mode -eq 'Walkman') {
+    [void](Configure-OptionalWalkman -InstallDir $installDir -RequestedMode $WalkmanMode)
     if (-not $NoPause) { Read-Host "Press Enter to exit" }
     exit 0
 }
@@ -1963,6 +2080,11 @@ if ($meta.RecommendedApi -eq '-dx12' -and (Test-Path -LiteralPath $poolGuardSrc)
     }
 }
 
+$walkmanResult = $null
+if ($poolGuardInstalled -and ($Mode -eq 'Menu' -or $WalkmanMode -ne 'Prompt')) {
+    $walkmanResult = Configure-OptionalWalkman -InstallDir $installDir -RequestedMode $WalkmanMode
+}
+
 $removedShortcuts = @()
 if ($build.StoreType -ne 'Steam' -or $CreateDesktopShortcuts) {
     New-OptimizedLaunchers -InstallDir $installDir -Hw $hw -DesktopShortcuts:$CreateDesktopShortcuts
@@ -2018,6 +2140,9 @@ if ($gpuBound -and $gpuBound.Count -gt 0) {
 }
 if ($poolGuardInstalled) {
     Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.2.1 (iphlpapi.dll + .ini; hardened + opt-in Walkman loader)" -ForegroundColor Green
+}
+if ($walkmanResult -and $walkmanResult.StatusText -ne 'Unchanged') {
+    Write-Host "Music Player   : FBC Walkman - $($walkmanResult.StatusText)" -ForegroundColor Cyan
 }
 if ($hw.SyncAdvice) {
     $syncColor = if ($hw.SyncAdvice.IsExact60Sync) { 'Green' } else { 'Yellow' }

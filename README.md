@@ -1,12 +1,12 @@
 # Control & Control Ultimate Edition — Universal 1-Click Fix Pack
 
-![Latest Release](https://img.shields.io/badge/release-v2.0.0-2ea44f)
+![Latest Release](https://img.shields.io/badge/release-v2.1.0-2ea44f)
 ![PoolGuard](https://img.shields.io/badge/ControlTexturePoolGuard-v1.2.1-0969da)
 ![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-0078d4)
 ![Stores](https://img.shields.io/badge/Stores-Steam%20%7C%20Epic%20%7C%20GOG-555555)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-**Author:** `razzprime23` | **Download:** [**Latest Release (`v2.0.0`)**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) | **License:** [MIT](LICENSE.txt)
+**Author:** `razzprime23` | **Download:** [**Latest Release (`v2.1.0`)**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) | **License:** [MIT](LICENSE.txt)
 
 A safe, reversible, hardware-aware optimization and stability toolkit for **Control** and **Control Ultimate Edition** (Steam, Epic Games, and GOG — tested through **Update v1.30+ / Build `0.0.518.2177`**).
 
@@ -26,7 +26,7 @@ Engineered to resolve **black screens (`LiveKernelEvent 1b8` & volumetric `NaN` 
 
 ## Quick Start (1-Click)
 
-1. Download **`Control_Universal_Fix_Pack_v2.0.0.zip`** from [**Releases**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) (or clone this repository) and extract it anywhere outside `Program Files`.
+1. Download **`Control_Universal_Fix_Pack_v2.1.0.zip`** from [**Releases**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) (or clone this repository) and extract it anywhere outside `Program Files`.
 2. Close *Control* (and run **Verify integrity of game files** in Steam/Epic/GOG if the game recently crashed).
 3. Double-click **`1-Click Apply Control Fixes.bat`** and choose **`[1]`**.
    * **User-Permission-First:** Runs under standard user permissions and asks you to confirm your *Control* installation folder (auto-detected via Steam/Epic/GOG registry or selectable via Folder Picker / manual paste).
@@ -83,6 +83,7 @@ control_mod_fixes_everything/
 | **`[2]` Apply Windows Stability Tweaks Only** | Elevates `Apply-WindowsTweaks.ps1` via Admin UAC for Steps 1–6 below without modifying `renderer.ini`. |
 | **`[3]` Restore Original Settings (Uninstall)** | Restores original `renderer.ini`, removes `ControlTexturePoolGuard` (only if ours, plus `.ini`/`.log`/`.prev.log`), reverts `GpuPreference`, cleans duplicate shortcuts, and clears toolkit Steam Launch Options / Overlay overrides. |
 | **`[4]` Clean Personal Backups/Reports** | Deletes local `backups\`, `launchers\`, and `DIAGNOSTIC_REPORT.txt` before zipping or sharing the folder publicly. Leaves your active game folder and `_control_fixes_backups\` untouched. |
+| **`[5]` Optional Custom Music Player (`FBC Walkman: Astral Tape Deck`)** | Explains and toggles `LoadWalkmanPlugin=0/1` for the optional separate **`SHÜM 1/2` & `Jukebox`** custom music player (leaves *Ashtray Maze* untouched; creates `Music\My_Playlist\` and links to the official GitHub Release — zero silent downloads!). |
 | **`[0]` Exit** | Exits cleanly without making changes. |
 
 Inside **`[1]`**, the **Goal Selection Menu** offers:
@@ -125,7 +126,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Apply-WindowsTwea
 powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Apply-WindowsTweaks.ps1" -Restore -NoPause
 ```
 
-*Valid `-Mode` values:* `Menu`, `Auto`, `Restore`, `Preset`, `Launchers`.  
+*Valid `-Mode` values:* `Menu`, `Auto`, `Restore`, `Preset`, `Launchers`, `Walkman`.  
+*Optional flag:* `-WalkmanMode Prompt|On|Off|Skip` (default `Prompt` — safe opt-in toggle for **`FBC Walkman: Astral Tape Deck`**).  
 *Valid `-Preset` values:* `Auto`, `SmoothPerf_DX12`, `SmoothPerf_DX11`, `MinSpec4GB_DX11`, `Balanced6GB_DX12`, `VanillaSafe6GB_DX11`, `High8GB_DX12`, `HighRT8GB_DX12`, `NativeDLAA_DX12`.
 
 ### 4. Uninstall / Full Revert (`2-Restore Original Settings.bat`)
@@ -136,7 +138,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Apply-WindowsTwea
 
 ---
 
-## Optional `ControlTexturePoolGuard v1.1.2` (DX12 Blurry-Texture Fix)
+## Optional Companion Mod: **FBC Walkman: Astral Tape Deck** (`v0.5.0`)
+
+Want your own combat soundtrack inside *Control*'s **`SHÜM 1`**, **`SHÜM 2`**, and **`Jukebox` (Expeditions)** arenas without touching the base game?
+
+- **Official Companion Release:** [**FBC Walkman: Astral Tape Deck (`v0.5.0`)**](https://github.com/abhiramraj5/control-fbc-walkman-astral-tape-deck/releases/latest) *(MIT open-source, separate `.asi` plugin — **NOT** bundled inside this Fix Pack so vanilla players stay minimal & clean).*
+- **Why It's 100% Optional:** With `LoadWalkmanPlugin=0` (default), zero audio hooks load and there is zero effect on FPS, textures, or vanilla music.
+- **What It Does When Enabled (`Option [5]`):**
+  - **Exclusive `SHÜM 1` + `SHÜM 2` (all arcade modes) + `Jukebox` (Expeditions)** — free-roam stays completely silent.
+  - ***Ashtray Maze (`Take Control`)* 100% Untouched** — double-locked (`YIELDED: MAZE`) plus a one-click **`Native`** button to keep vanilla music for a single round.
+  - **Hold `F`** on `SHÜM 1`, `SHÜM 2`, or `Jukebox` → sleek top-right card opens saying **`"Select your own song"`**.
+  - **Smooth Intro Wait & Fade-In / Fade-Out** (`3.0 s` arcade intro wait + `1.5 s` fade-in, `1.2 s` fade-out) and **3 SFX-safe volume presets** (`Quiet 35%`, **`Balanced * 55%`**, `Loud 75%` — NO slider!) so *dodge, shield, evade, levitate, pickup,* and gunfire stay razor clear.
+  - **Zero copyrighted audio bundled**, **100% Steam Achievements safe**, and **uninstalls in 10 seconds** (Option `[5]` → `[1] Keep OFF` and delete `plugins\ControlWalkman.asi`; your `Music\` folder is preserved).
+
+---
+
+## Optional `ControlTexturePoolGuard v1.2.1` (DX12 Blurry-Texture Fix)
 
 Installed automatically (with `[Y/N]` confirmation) when selecting a DX12 preset in Script #1, or manually by copying **`optional\texture_pool_guard\iphlpapi.dll`** and **`ControlTexturePoolGuard.ini`** next to `Control_DX12.exe`. To uninstall manually, simply delete those two files (plus generated `.log` / `.prev.log`).
 
@@ -253,7 +270,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\tools\build_pool_guard.ps
 
 | Version | Key Changes |
 | :--- | :--- |
-| **`v2.0.0`** *(Latest)* | **Universal All-Hardware & Binary-Hardening Release:** Gates hybrid P/E `/affinity` strictly to `GenuineIntel`; protects **AMD Dual-CCD X3D (`7900X3D/7950X3D/9900X3D/9950X3D`)** Game Bar (`amd3dvcache` core parking — disables `AppCapture` only!); adds **AMD Anti-Lag/Chill/Enhanced Sync**, **NVIDIA GTX**, **Intel/AMD iGPU (`70%` scaling)**, **ARM64**, **VBS/HVCI**, and **Game Pass** checks; hardens **`PoolGuard v1.2.1`** (`356 KB`, `-fvisibility=hidden -s --build-id=none -ffile-prefix-map`). |
+| **`v2.1.0`** *(Latest)* | **Optional Custom Music Player Choice (`FBC Walkman: Astral Tape Deck`):** Adds Menu **`[5]`**, post-PoolGuard prompt, and `-Mode Walkman -WalkmanMode On\|Off\|Skip` with plain-English explanation, safe `LoadWalkmanPlugin=0` default, automatic `Music\My_Playlist\` creation, official GitHub Release link (zero silent downloads), and Restore safety preserving user songs. |
+| **`v2.0.0`** | **Universal All-Hardware & Binary-Hardening Release:** Gates hybrid P/E `/affinity` strictly to `GenuineIntel`; protects **AMD Dual-CCD X3D (`7900X3D/7950X3D/9900X3D/9950X3D`)** Game Bar (`amd3dvcache` core parking — disables `AppCapture` only!); adds **AMD Anti-Lag/Chill/Enhanced Sync**, **NVIDIA GTX**, **Intel/AMD iGPU (`70%` scaling)**, **ARM64**, **VBS/HVCI**, and **Game Pass** checks; hardens **`PoolGuard v1.2.1`** (`356 KB`, `-fvisibility=hidden -s --build-id=none -ffile-prefix-map`). |
 | **`v1.9.0`** | Steam Discussions (`870780`) update: RTX 50-series Blackwell RT warning, broadened HAGS/ReBAR guidance, mechanical **HDD vs SSD** streaming check, `Ultimate Edition` DLC line, `60–90 FPS`/Steam Overlay/shader warm-up/`Alt+Enter` tips, `v1.30` FAQ, Proton note, and **`PoolGuard v1.2.0`** opt-in `LoadWalkmanPlugin=0` loader (default OFF). |
 | **`v1.8.2`** | Fixed `Launch-Control-Optimized.ps1` escaped-quote regex (`\"\"`) for P-core Steam commands; `PoolGuard v1.1.2` removes redundant `DeleteFileW` after `MoveFileExW` rotation; added *Investigations Sector (`AWE`)* softlock fixes & Dec 21 PTS capture audit (`0` gaps > 25 ms). |
 | **`v1.8.1`** | `PoolGuard v1.1.1` `lpvReserved` loader-lock-safe detach, bool validation for `Volumetric Light:Enable Temporal Blur`, `MinPoolMB` clamping; lossless `OverlayTestMode` backup/restore & `$backupPath` CFA fix; `144 Hz` Alt+Z recording tips. |
