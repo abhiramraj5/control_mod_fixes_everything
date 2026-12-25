@@ -1643,7 +1643,7 @@ function Write-DiagnosticReport {
     $warnings += "[i] Type B Black Screen Tip (3D world black while HUD/white outlines stay visible): Press ESC -> Options -> Display -> toggle 'Volumetric Lighting' to flush the fog buffer immediately without restarting. Keep GPU clocks at stock."
     $warnings += "[i] Steam Community Tip: Wait 1-2 min at the Main Menu after GPU driver updates for shader warm-up; press Alt+Enter (or toggle Fullscreen/Borderless) if transient DX12 audio/traversal stutter loops appear; cap at 90-96 FPS if 144Hz+ camera panning feels rough; test Steam Overlay OFF even without NVIDIA Alt+Z if random combat crashes occur."
     $warnings += "[i] FPS Decay / Pause Stutter / Startup Crash Tip: If FPS drops to single digits until pausing (or loading freezes), try 'Control Pause Stutter Fix' (Nexus #166) & clear DX shader cache. For BEX64 / ucrtbase.dll (0xc0000409) startup crashes, run Steam 'Verify integrity of game files' and regenerate renderer.ini. On Steam Deck / Linux / Bazzite, add '-dx11' for Communications Dept. crashes."
-    $warnings += "[i] Texture Pool Guard Tip: On 8 GB system RAM, single-channel RAM, or 6 GB GPUs with Ray Tracing ON, set MinPoolMB=1024 (or 1280) inside ControlTexturePoolGuard.ini if paging hitches occur."
+    $warnings += "[i] Texture Pool Guard Tip: ControlTexturePoolGuard v1.3.0 sets MaxDroppedMipsPlayer=0, MaxDroppedMipsCharacters=0, MaxTexReqMs=2.0, and logs extra Northlight lighting/streaming tweakables (read-only). Set any key to -1 in ControlTexturePoolGuard.ini to restore stock; on 8 GB RAM or 6 GB RT-On GPUs, set MinPoolMB=1024 (or 1280) if paging hitches occur."
     if ($Hw.PowerPlanName -match 'Power saver') {
         $warnings += "[!] Windows Power Plan is set to '$($Hw.PowerPlanName)': Switch to 'Balanced' or 'High performance' on AC power to stop micro-stutters and TDR timeouts."
     }
@@ -1839,10 +1839,10 @@ function Configure-OptionalWalkman {
         $wantEnable = $false
     } else {
         Write-Host ""
-        Write-Host "Optional Custom Music Player: FBC Walkman - Astral Tape Deck (v0.7.0)" -ForegroundColor Cyan
+        Write-Host "Optional Custom Music Player: FBC Walkman - Astral Tape Deck (v0.7.1)" -ForegroundColor Cyan
         Write-Host "  - Exclusive to SHUM 1 + SHUM 2 (all arcade modes EXCEPT Ashtray Maze) & Jukebox (Expeditions)" -ForegroundColor Gray
         Write-Host "  - Walk within 5m -> live PUT_ON headphone anim -> single-playlist Ordered Queue (#1->#2->#3, NO shuffle)" -ForegroundColor Gray
-        Write-Host "  - Edit queue in ESC Pause menu during matches | [X] / walk away / end triggers TAKE_OFF anim" -ForegroundColor Gray
+        Write-Host "  - Click-to-type Search bar (scales to 1000s of songs) | Edit queue in ESC Pause | [X] / end triggers TAKE_OFF" -ForegroundColor Gray
         Write-Host "  - 3.0s SHUM intro wait + 1.5s fade-in, 1.2s fade-out, Quiet / Balanced* / Loud SFX-safe presets" -ForegroundColor Gray
         Write-Host "  - 100% optional, outer free-roam silent (no 'H' key), zero copyrighted audio, Steam Achievements safe" -ForegroundColor Gray
         Write-Host "  - Current status: LoadWalkmanPlugin=$(if ($currentlyOn) { '1 (ON)' } else { '0 (OFF)' }) | Plugin DLL: $(if ($asiPresent) { 'Installed' } else { 'Not installed yet' })" -ForegroundColor Gray
@@ -1869,7 +1869,7 @@ function Configure-OptionalWalkman {
     if ($wantEnable -and (-not $asiPresent) -and $RequestedMode -eq 'Prompt') {
         Write-Host ""
         Write-Host "  [!] ControlWalkman.asi is not in plugins\ yet (this Fix Pack keeps audio plugins separate)." -ForegroundColor Yellow
-        Write-Host "      1. Download FBC_Walkman_Astral_Tape_Deck_v0.7.0.zip from:" -ForegroundColor Gray
+        Write-Host "      1. Download FBC_Walkman_Astral_Tape_Deck_v0.7.1.zip from:" -ForegroundColor Gray
         Write-Host "         $walkmanUrl" -ForegroundColor White
         Write-Host "      2. Extract its plugins\ folder into: $InstallDir" -ForegroundColor Gray
         Write-Host "      3. Drop your own .mp3/.flac/.wav/.ogg/.m4a songs into: $musicDir" -ForegroundColor Gray
@@ -2155,7 +2155,7 @@ if ($gpuBound -and $gpuBound.Count -gt 0) {
     Write-Host "High-Perf GPU  : Bound $($gpuBound -join ', ') strictly to discrete GPU (GpuPreference=2)" -ForegroundColor Gray
 }
 if ($poolGuardInstalled) {
-    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.2.1 (iphlpapi.dll + .ini; hardened + opt-in Walkman loader)" -ForegroundColor Green
+    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.3.0 (iphlpapi.dll + .ini; Northlight clarity tweaks + telemetry + opt-in Walkman loader)" -ForegroundColor Green
 }
 if ($walkmanResult -and $walkmanResult.StatusText -ne 'Unchanged') {
     Write-Host "Music Player   : FBC Walkman - $($walkmanResult.StatusText)" -ForegroundColor Cyan

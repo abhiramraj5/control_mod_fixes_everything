@@ -19,7 +19,7 @@ Write-Host "[1/3] Generating iphlpapi.dll proxy stubs..." -ForegroundColor Cyan
 & python (Join-Path $PSScriptRoot 'gen_iphlpapi_proxy.py') $GenDir
 if ($LASTEXITCODE -ne 0) { throw "Proxy stub generation failed" }
 
-Write-Host "[2/3] Compiling iphlpapi.dll (ControlTexturePoolGuard v1.2.1, hardened)..." -ForegroundColor Cyan
+Write-Host "[2/3] Compiling iphlpapi.dll (ControlTexturePoolGuard v1.3.0, hardened)..." -ForegroundColor Cyan
 $objStub = Join-Path $env:TEMP 'iphlpapi_stubs.o'
 $outDll  = Join-Path $OutDir 'iphlpapi.dll'
 $defFile = Join-Path $GenDir 'iphlpapi.def'
@@ -58,6 +58,12 @@ if (-not (Test-Path $iniPath)) {
         "EnableInDX11=0"
         "; LoadWalkmanPlugin: 0 = Off (default), 1 = Load optional plugins\ControlWalkman.asi"
         "LoadWalkmanPlugin=0"
+        "; Northlight clarity & streaming tweaks (-1 = leave game default)"
+        "MaxDroppedMipsPlayer=0"
+        "MaxDroppedMipsCharacters=0"
+        "MaxTexReqMs=2.0"
+        "; LogExtraTweakables: 1 = Log live runtime lighting/streaming tweakable values once"
+        "LogExtraTweakables=1"
         "PollMs=250"
         "LogIntervalSec=10"
     ) | Set-Content -LiteralPath $iniPath -Encoding ASCII

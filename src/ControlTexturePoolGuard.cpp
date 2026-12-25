@@ -39,6 +39,7 @@ namespace {
 constexpr uintptr_t kTweakType = 0xA8;    // int32_t: 0=bool, 1=int, 2=float
 constexpr uintptr_t kTweakChanged = 0xAC; // uint8_t: "changed by code" flag
 constexpr uintptr_t kTweakValue = 0xB0;   // current value
+constexpr uintptr_t kTweakMin = 0xB4;     // min value
 constexpr uintptr_t kTweakMax = 0xB8;     // max value
 constexpr int32_t kSnapMB = 64;
 constexpr int32_t kNeverShrink = static_cast<int32_t>(0x80000000u); // INT32_MIN
@@ -51,7 +52,11 @@ struct Config {
     bool enabled = true;
     bool enable_in_dx11 = false;
     bool load_walkman_plugin = false; // Opt-in only: loads plugins\ControlWalkman.asi off worker thread
+    bool log_extra_tweakables = true; // Logs real runtime values of lighting/streaming tweakables once
     int32_t min_pool_mb = -1; // -1 = Auto from DXGI budget, 0 = leave game untouched, >0 = explicit floor MB
+    int32_t max_dropped_mips_player = 0; // -1 = leave game default, 0..4 = cap player mip drop (0 = sharpest)
+    int32_t max_dropped_mips_chars = 0;  // -1 = leave game default, 0..4 = cap NPC mip drop (0 = sharpest)
+    float max_tex_req_ms = 2.0f;         // -1 = leave game default (1.0 ms), 0.5..8.0 = request time budget
     float bias_limit = -1.0f; // -1 = leave game limit (10.0), >=0 = clamp max mip bias
     uint32_t poll_ms = 250;
     uint32_t log_interval_sec = 10;
@@ -125,6 +130,84 @@ bool set_tweakable_i32(uintptr_t obj, int32_t value) {
     return write_mem(obj + kTweakValue, value) && write_mem(obj + kTweakChanged, one);
 }
 
+bool set_tweakable_f32(uintptr_t obj, float value) {
+    uint8_t one = 1;
+    return write_mem(obj + kTweakValue, value) && write_mem(obj + kTweakChanged, one);
+}
+
+void log_and_apply_i32_tweak(get_tweakable_fn get_tweak, const char *name, int32_t desired, bool apply) {
+    void *obj = get_tweak(name);
+    if (!obj) {
+        log_line("Tweakable '%s': not exposed at runtime", name);
+        return;
+    }
+    uintptr_t addr = reinterpret_cast<uintptr_t>(obj);
+    int32_t ty = -1, cur = 0, mn = 0, mx = 0;
+    if (!read_mem(addr + kTweakType, ty) || ty != 1 ||
+        !read_mem(addr + kTweakValue, cur) || !read_mem(addr + kTweakMin, mn) || !read_mem(addr + kTweakMax, mx)) {
+        log_line("Tweakable '%s': type=%d (expected int)", name, ty);
+        return;
+    }
+    if (apply && desired >= 0) {
+        int32_t clamped = desired;
+        if (mn <= mx) {
+            if (clamped < mn) clamped = mn;
+            if (clamped > mx) clamped = mx;
+        }
+        if (clamped != cur && set_tweakable_i32(addr, clamped)) {
+            log_line("Tweakable '%s': %d -> %d [range %d..%d] (APPLIED)", name, cur, clamped, mn, mx);
+            return;
+        }
+    }
+    log_line("Tweakable '%s': val=%d [range %d..%d]", name, cur, mn, mx);
+}
+
+void log_and_apply_f32_tweak(get_tweakable_fn get_tweak, const char *name, float desired, bool apply) {
+    void *obj = get_tweak(name);
+    if (!obj) {
+        log_line("Tweakable '%s': not exposed at runtime", name);
+        return;
+    }
+    uintptr_t addr = reinterpret_cast<uintptr_t>(obj);
+    int32_t ty = -1;
+    float cur = 0.0f, mn = 0.0f, mx = 0.0f;
+    if (!read_mem(addr + kTweakType, ty) || ty != 2 ||
+        !read_mem(addr + kTweakValue, cur) || !read_mem(addr + kTweakMin, mn) || !read_mem(addr + kTweakMax, mx)) {
+        log_line("Tweakable '%s': type=%d (expected float)", name, ty);
+        return;
+    }
+    if (apply && desired >= 0.0f) {
+        float clamped = desired;
+        if (mn <= mx) {
+            if (clamped < mn) clamped = mn;
+            if (clamped > mx) clamped = mx;
+        }
+        if (clamped != cur && set_tweakable_f32(addr, clamped)) {
+            log_line("Tweakable '%s': %.3f -> %.3f [range %.3f..%.3f] (APPLIED)",
+                     name, static_cast<double>(cur), static_cast<double>(clamped),
+                     static_cast<double>(mn), static_cast<double>(mx));
+            return;
+        }
+    }
+    log_line("Tweakable '%s': val=%.3f [range %.3f..%.3f]",
+             name, static_cast<double>(cur), static_cast<double>(mn), static_cast<double>(mx));
+}
+
+void log_bool_tweak(get_tweakable_fn get_tweak, const char *name) {
+    void *obj = get_tweak(name);
+    if (!obj) {
+        log_line("Tweakable '%s': not exposed at runtime", name);
+        return;
+    }
+    uintptr_t addr = reinterpret_cast<uintptr_t>(obj);
+    int32_t ty = -1;
+    uint8_t val = 0;
+    if (read_mem(addr + kTweakType, ty) && ty == 0 && read_mem(addr + kTweakValue, val))
+        log_line("Tweakable '%s': bool=%u", name, val);
+    else
+        log_line("Tweakable '%s': type=%d (expected bool)", name, ty);
+}
+
 void init_paths() {
     wchar_t exe_path[MAX_PATH] = {};
     DWORD len = GetModuleFileNameW(nullptr, exe_path, MAX_PATH);
@@ -157,6 +240,12 @@ void write_default_ini() {
         "EnableInDX11=0\r\n"
         "; LoadWalkmanPlugin: 0 = Off (default), 1 = Load optional plugins\\ControlWalkman.asi\r\n"
         "LoadWalkmanPlugin=0\r\n"
+        "; Northlight clarity & streaming tweaks (-1 = leave game default)\r\n"
+        "MaxDroppedMipsPlayer=0\r\n"
+        "MaxDroppedMipsCharacters=0\r\n"
+        "MaxTexReqMs=2.0\r\n"
+        "; LogExtraTweakables: 1 = Log live runtime lighting/streaming tweakable values once\r\n"
+        "LogExtraTweakables=1\r\n"
         "PollMs=250\r\n"
         "LogIntervalSec=10\r\n";
     HANDLE h = CreateFileW(g_ini_path, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
@@ -174,11 +263,26 @@ Config load_config() {
     c.enabled = GetPrivateProfileIntW(L"PoolGuard", L"Enabled", 1, g_ini_path) != 0;
     c.enable_in_dx11 = GetPrivateProfileIntW(L"PoolGuard", L"EnableInDX11", 0, g_ini_path) != 0;
     c.load_walkman_plugin = GetPrivateProfileIntW(L"PoolGuard", L"LoadWalkmanPlugin", 0, g_ini_path) != 0;
+    c.log_extra_tweakables = GetPrivateProfileIntW(L"PoolGuard", L"LogExtraTweakables", 1, g_ini_path) != 0;
     c.min_pool_mb = static_cast<int32_t>(GetPrivateProfileIntW(L"PoolGuard", L"MinPoolMB", -1, g_ini_path));
     if (c.min_pool_mb < -1)
         c.min_pool_mb = -1;
     else if (c.min_pool_mb > 0 && c.min_pool_mb < 256)
         c.min_pool_mb = 256;
+    c.max_dropped_mips_player = static_cast<int32_t>(GetPrivateProfileIntW(L"PoolGuard", L"MaxDroppedMipsPlayer", 0, g_ini_path));
+    if (c.max_dropped_mips_player < -1) c.max_dropped_mips_player = -1;
+    else if (c.max_dropped_mips_player > 8) c.max_dropped_mips_player = 8;
+    c.max_dropped_mips_chars = static_cast<int32_t>(GetPrivateProfileIntW(L"PoolGuard", L"MaxDroppedMipsCharacters", 0, g_ini_path));
+    if (c.max_dropped_mips_chars < -1) c.max_dropped_mips_chars = -1;
+    else if (c.max_dropped_mips_chars > 8) c.max_dropped_mips_chars = 8;
+    wchar_t req_buf[64] = {};
+    GetPrivateProfileStringW(L"PoolGuard", L"MaxTexReqMs", L"2.0", req_buf, 64, g_ini_path);
+    wchar_t *req_end = nullptr;
+    double req_ms = std::wcstod(req_buf, &req_end);
+    if (req_end != req_buf) {
+        if (req_ms < 0.0) c.max_tex_req_ms = -1.0f;
+        else c.max_tex_req_ms = static_cast<float>(req_ms < 0.5 ? 0.5 : (req_ms > 8.0 ? 8.0 : req_ms));
+    }
     wchar_t buf[64] = {};
     GetPrivateProfileStringW(L"PoolGuard", L"BiasLimit", L"-1", buf, 64, g_ini_path);
     wchar_t *endp = nullptr;
@@ -320,8 +424,9 @@ DWORD WINAPI worker_main(LPVOID) {
         MoveFileExW(g_log_path, g_prev_log_path, MOVEFILE_REPLACE_EXISTING);
     }
     Config cfg = load_config();
-    log_line("ControlTexturePoolGuard v1.2.1 attached to %ls (Enabled=%d MinPoolMB=%d BiasLimit=%.2f EnableInDX11=%d LoadWalkmanPlugin=%d)",
+    log_line("ControlTexturePoolGuard v1.3.0 attached to %ls (Enabled=%d MinPoolMB=%d BiasLimit=%.2f DropPlayer=%d DropChars=%d ReqMs=%.1f EnableInDX11=%d LoadWalkmanPlugin=%d)",
              exe_name, cfg.enabled ? 1 : 0, cfg.min_pool_mb, static_cast<double>(cfg.bias_limit),
+             cfg.max_dropped_mips_player, cfg.max_dropped_mips_chars, static_cast<double>(cfg.max_tex_req_ms),
              cfg.enable_in_dx11 ? 1 : 0, cfg.load_walkman_plugin ? 1 : 0);
 
     // Safely load optional ControlWalkman.asi off DllMain (works on both DX12 and DX11 if opted in).
@@ -426,6 +531,9 @@ DWORD WINAPI worker_main(LPVOID) {
     int32_t logged_floor = -1, logged_pool = -1;
     float logged_bias = -1.0f;
     bool logged_vol_blur = false;
+    bool applied_extra_tweaks = false;
+    uint32_t over_budget_streak = 0;
+    bool over_budget_warned = false;
     DWORD last_stats_tick = GetTickCount();
     uintptr_t vol_blur_tw = reinterpret_cast<uintptr_t>(get_tweak("Volumetric Light:Enable Temporal Blur"));
     if (vol_blur_tw) {
@@ -507,6 +615,25 @@ DWORD WINAPI worker_main(LPVOID) {
                     log_line("Volumetric Light:Enable Temporal Blur (runtime) = %u", vb);
                 }
             }
+            if (!applied_extra_tweaks && bias_changed != 0) {
+                applied_extra_tweaks = true;
+                log_and_apply_i32_tweak(get_tweak, "Texture Streaming:Max Dropped Mips (Player)",
+                                        cfg.max_dropped_mips_player, cfg.max_dropped_mips_player >= 0);
+                log_and_apply_i32_tweak(get_tweak, "Texture Streaming:Max Dropped Mips (Characters)",
+                                        cfg.max_dropped_mips_chars, cfg.max_dropped_mips_chars >= 0);
+                log_and_apply_f32_tweak(get_tweak, "Texture Streaming:Max texture request time per update (ms)",
+                                        cfg.max_tex_req_ms, cfg.max_tex_req_ms >= 0.0f);
+                if (cfg.log_extra_tweakables) {
+                    log_and_apply_i32_tweak(get_tweak, "Texture Streaming:Update Slices", -1, false);
+                    log_and_apply_i32_tweak(get_tweak, "Texture Streaming:Mip adjust:High water MB", -1, false);
+                    log_and_apply_i32_tweak(get_tweak, "Texture Streaming:Mip adjust:Low water MB", -1, false);
+                    log_bool_tweak(get_tweak, "Texture Streaming:Perform update async");
+                    log_and_apply_f32_tweak(get_tweak, "Volumetric Light:Min Temporal Blur", -1.0f, false);
+                    log_and_apply_f32_tweak(get_tweak, "Volumetric Light:Max Temporal Blur", -1.0f, false);
+                    log_and_apply_f32_tweak(get_tweak, "Bloom:Max Luminance", -1.0f, false);
+                    log_and_apply_f32_tweak(get_tweak, "SSR:Clamp luminance", -1.0f, false);
+                }
+            }
 
             if (cfg.log_interval_sec > 0 &&
                 (GetTickCount() - last_stats_tick) >= (cfg.log_interval_sec * 1000u)) {
@@ -520,6 +647,13 @@ DWORD WINAPI worker_main(LPVOID) {
                     if (vram_usage > vram_budget) {
                         std::snprintf(over_buf, sizeof(over_buf), " (+%llu MB OVER BUDGET)",
                                       static_cast<unsigned long long>((vram_usage - vram_budget) / kMiB));
+                        over_budget_streak += cfg.log_interval_sec;
+                        if (over_budget_streak >= 30u && !over_budget_warned) {
+                            over_budget_warned = true;
+                            log_line("TIP: VRAM stayed over DXGI budget for >=30s; if paging stutters occur, lower MinPoolMB to 1280 or 1024 in ControlTexturePoolGuard.ini.");
+                        }
+                    } else {
+                        over_budget_streak = 0;
                     }
                     log_line("Stats: pool=%d MB [min=%d%s] | bias=%.2f mips%s | VRAM=%llu/%llu MB%s",
                              want_pool, want_min,

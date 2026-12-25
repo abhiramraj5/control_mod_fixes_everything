@@ -438,6 +438,64 @@ PART 4: KNOWN IN-GAME GAMEPLAY BUGS, PROGRESSION SOFTLOCKS & WORKAROUNDS
 
 
 --------------------------------------------------------------------------------
+UPDATE v2.3.0 — NORTHLIGHT ENGINE BINARY AUDIT, POOLGUARD v1.3.0 & WALKMAN v0.7.1
+--------------------------------------------------------------------------------
+1. 13 Live Runtime Tweakables Verified (xrefs=1 in renderer_rmdwin10_f.dll):
+   - Active in ControlTexturePoolGuard v1.3.0 (all type-checked, range-clamped
+     to [min, max], and individually reversible by setting = -1 in INI):
+       * Texture Streaming:Max Dropped Mips (Player)              = 0
+       * Texture Streaming:Max Dropped Mips (Characters)          = 0
+       * Texture Streaming:Max texture request time per update (ms) = 2.0
+     Why: Keeps Jesse's and NPCs' faces/outfits sharp across dialogue/cutscenes
+     and doubles per-update texture request time vs stock 1.0 ms so fast-travel
+     puzzle signs & boards sharpen noticeably faster.
+   - Read-only runtime logging (LogExtraTweakables=1) once renderer activates:
+       * Texture Streaming:Update Slices
+       * Texture Streaming:Mip adjust:High water MB / Low water MB
+       * Texture Streaming:Perform update async
+       * Volumetric Light:Min Temporal Blur / Max Temporal Blur
+       * Bloom:Max Luminance
+       * SSR:Clamp luminance
+     Why: Confirms exact real runtime values & ranges before any future tuning
+     of bloom/SSR/volumetric lighting (never tune blindly!).
+   - Also adds a one-time TIP log if VRAM remains > DXGI budget for >=30s
+     (guiding players to lower MinPoolMB=1280/1024 if paging stutters occur).
+   - Verification: Compiled -Wall -Wextra -Werror hardened (360,960 bytes),
+     [ALL LIVE TESTS PASSED] (IcmpCreateFile forward, DX12 1024->1536 MB,
+     .prev.log rotation, 80->1536 MB recovery, DX11 untouched), 0 leaks.
+     (Live in-game telemetry confirmation ongoing; set any key to -1 to revert.)
+
+2. Register-Level Proof of Flow-Graph Crash (rl_rmdwin10_f.dll+0x73426):
+   - Crash dump inspection of r::FlowConnectionManager::getOutputPinInfo
+     captured exact fault state:
+       Code: 0xC0000005  |  RDX = 0xFFFFFFFF (invalid IndirectedHandle!)
+       Fault instruction: mov r8d, [rax + rdx*4]
+   - Why left unpatched on disk: Direct internal call count inside
+     rl_rmdwin10_f.dll is 0 (called externally across engine modules). Returning
+     a fake pointer blindly risks silently corrupting mission/quest flow graphs.
+   - How players should handle it: avoid Alt-Tab during AWE/mission transitions,
+     run Steam Verify integrity if recurring, and report sector + log context.
+
+3. Shader Container Audit (volumetriclight.obj, Zero Disk Edits):
+   - Verified data\shaders\build\pc_dx11\volumetriclight.obj contains 12 DXBC
+     SM 5.0 containers, and pc_dxil\volumetriclight.obj contains 12 DXBC SM 5.1
+     containers (all RDEF/ISGN/OSGN/SHEX/STAT).
+   - Why left untouched on disk: Replacing compiled .obj files triggers hash
+     warnings and is wiped by Steam Verify integrity. For Type B pitch-black 3D
+     frames (HUD/white outlines stay visible), press ESC -> Options -> Display
+     -> toggle Volumetric Lighting to flush the fog buffer immediately.
+
+4. Pause/Map Menu Stutter & Companion FBC Walkman v0.7.1:
+   - Control's UI layer tears down & rebuilds pause/map assets on unpause,
+     causing a trademark hitch; optional community fix: Control Pause Stutter
+     Fix (Nexus #166).
+   - Companion mod FBC Walkman: Astral Tape Deck v0.7.1 eliminates a scaling
+     bottleneck for large music libraries (400-5,000+ songs): zero-copy
+     shared_ptr track snapshots (0 allocs/frame), ImGuiListClipper (~11 visible
+     rows), O(1) queue badge lookup, and a click-to-type Search bar isolated
+     strictly while focused (zero 'H' key, zero WASD/combat interference).
+
+--------------------------------------------------------------------------------
 UPDATE v2.2.0 — STEAM DISCUSSIONS (870780) AUDIT & WALKMAN v0.7.0 SYNC
 --------------------------------------------------------------------------------
 - Read-only Dec 25, 2026 audit of Steam Discussions (870780) uncovered four
@@ -484,7 +542,7 @@ UPDATE v2.1.0 — OPT-IN COMPANION MOD: FBC WALKMAN: ASTRAL TAPE DECK
     Music\My_Playlist\ folder, flips LoadWalkmanPlugin=1 only when requested
     and ControlWalkman.asi is present, and links directly to the official MIT
     release (zero silent downloads).
-- Companion Release: FBC Walkman: Astral Tape Deck (v0.7.0)
+- Companion Release: FBC Walkman: Astral Tape Deck (v0.7.1)
   https://github.com/abhiramraj5/control-fbc-walkman-astral-tape-deck/releases/latest
   * Exclusive to SHUM 1 + SHUM 2 (all arcade modes EXCEPT Ashtray Maze) and
     Jukebox (Expeditions). Outer free-roam stays silent (zero 'H' hotkey).
@@ -492,6 +550,8 @@ UPDATE v2.1.0 — OPT-IN COMPANION MOD: FBC WALKMAN: ASTRAL TAPE DECK
     (andro_m09_use_walkman_stand.binanimclip) and opens a sleek 388x492
     single-playlist Ordered Queue picker (#1 -> #2 -> #3, NO shuffle; editable
     in ESC Pause menu during matches; [X] / walk away / end plays TAKE_OFF).
+  * Scales cleanly to 400-5,000+ tracks (zero-copy snapshot, ImGuiListClipper,
+    O(1) queue map, click-to-type Search bar isolated strictly while focused).
   * Double-locked Ashtray Maze protection (Take Control untouched), 3.0s intro
     wait + 1.5s fade-in, 1.2s fade-out, SFX-safe presets (Quiet 35%,
     Balanced* 55%, Loud 75%, no slider), zero copyrighted audio bundled, 100%

@@ -95,4 +95,30 @@
 4. **Live Verified `v1.8.2` / `PoolGuard v1.1.2` + Investigations Sector (`AWE`) & PTS Audit (Dec 21, 2026):** `30m + 7m` DX12 runs (including *Investigations Sector / AWE*) confirmed `Volumetric Light:Enable Temporal Blur (runtime) = 0`, `pool=1536 MB [min=1536, room] | bias=0.00 mips | missing=0`, peak `4610/5233 MB` VRAM, `0` crashes; `ffprobe` PTS audit confirmed `0` mid-run gaps `>25 ms` across `16:48`, `17:58`, and `18:03` 1080p60 captures (visually confirming portable floodlight volumetric cone + Telekinesis debris triggers Type B blackouts while holding locked 60 FPS). `v1.8.2` fixes `Launch-Control-Optimized.ps1` escaped-quote regex (`\"\"`), removes redundant `DeleteFileW(g_log_path)` on rotation, and documents *AWE* softlocks (*Fra Mauro* power core reset, *The Third Thing* both wings, *A Dark Place* intercom, no Alt-Tab during triggers).
 5. **Shipped `v1.9.0` / `PoolGuard v1.2.0` (Dec 22, 2026):** Incorporates live Steam Community (`870780`) findings (RTX 50-series Blackwell RT warning, broadened HAGS/ReBAR vendor guidance, HDD vs SSD install check, `Ultimate Edition` DLC line, `60–90 FPS`/Steam Overlay/shader warm-up/`Alt+Enter`, `v1.30` FAQ, Proton note) and adds opt-in `LoadWalkmanPlugin=0` default worker-thread loader for the separate `ControlWalkman.asi` custom music player (zero conflict with `winmm.dll` / `Better Playback Controls`).
 6. **Shipped `v2.0.0` / `PoolGuard v1.2.1` (Dec 22, 2026):** Universal all-vendor hardware & security hardening pass — Intel-only P/E `/affinity` gate, **AMD Dual-CCD X3D Game Bar protection** (`AppCaptureEnabled=0` only), AMD Anti-Lag/Chill/Enhanced Sync, GTX/iGPU (`70%`)/ARM64/VBS-HVCI/Game Pass checks, and stripped/path-mapped `iphlpapi.dll` (`356,864` B, `SHA-256: 9F444420...`).
-7. **Shipped `v2.2.0` (Dec 25, 2026 — Steam `870780` Audit + `FBC Walkman v0.7.0` Companion):** Added read-only **Windows 11 *"Optimizations for windowed games"*** check (`SwapEffectUpgradeEnable`), **AMD `AFMF` Off** 1s-freeze & Fullscreen fallback (`RX 7900 XT`), **RTX 30/40/50** Main Menu disable-both **DLSS+RT → load → re-enable** / `MSAA=0` / RT bounces `8→3` / Studio Driver & rollback (`580.88`, `595.79`, `610.88`, `616.92`), **`90–96 FPS`** camera-pan sweet spot, Pause Stutter Fix (`#166`), Steam Deck / Bazzite `-dx11`, `BEX64 / ucrtbase.dll 0xc0000409` Verify Integrity note, explicit hybrid-only `GpuPreference=2`, and `FBC Walkman v0.7.0` Menu `[5]` description (`PoolGuard v1.2.1` binary unchanged).
+7. **Shipped `v2.2.0` (Dec 25, 2026 — Steam `870780` Audit + `FBC Walkman v0.7.0` Companion):** Added read-only **Windows 11 *"Optimizations for windowed games"*** check (`SwapEffectUpgradeEnable`), **AMD `AFMF` Off** 1s-freeze & Fullscreen fallback (`RX 7900 XT`), **RTX 30/40/50** Main Menu disable-both **DLSS+RT → load → re-enable** / `MSAA=0` / RT bounces `8→3` / Studio Driver & rollback (`580.88`, `595.79`, `610.88`, `616.92`), **`90–96 FPS`** camera-pan sweet spot, Pause Stutter Fix (`#166`), Steam Deck / Bazzite `-dx11`, `BEX64 / ucrtbase.dll 0xc0000409` Verify Integrity note, explicit hybrid-only `GpuPreference=2`, and `FBC Walkman v0.7.0` Menu `[5]` description.
+8. **Shipped `v2.3.0` / `PoolGuard v1.3.0` (Dec 25, 2026 — Deep Northlight Binary Audit + `FBC Walkman v0.7.1`):** See Section 6 below.
+
+---
+
+## 6. Deep Northlight Binary Audit (`0.0.518.2177`, Dec 25, 2026) & Player Handling Guide
+
+1. **13 Live Runtime Tweakables (`xrefs=1` in `renderer_rmdwin10_f.dll`):**
+   | Tweakable Name | Action in `PoolGuard v1.3.0` | INI Override (`-1` = Stock) | Purpose |
+   | :--- | :--- | :--- | :--- |
+   | `Texture Streaming:Max Dropped Mips (Player)` | Applied (`0`) | `MaxDroppedMipsPlayer` | Keeps player face/outfit crisp across transitions. |
+   | `Texture Streaming:Max Dropped Mips (Characters)` | Applied (`0`) | `MaxDroppedMipsCharacters` | Keeps NPC faces/uniforms crisp in dialogue/cutscenes. |
+   | `Texture Streaming:Max texture request time per update (ms)` | Applied (`2.0`) | `MaxTexReqMs` | Doubles stock `1.0 ms` budget so puzzle signs sharpen faster. |
+   | `Update Slices`, `High/Low water MB`, `Perform update async` | Read-only log | `LogExtraTweakables=1` | Verifies real runtime streaming configuration. |
+   | `Volumetric Light:Min/Max Temporal Blur`, `Bloom:Max Luminance`, `SSR:Clamp luminance` | Read-only log | `LogExtraTweakables=1` | Captures exact live defaults before any lighting tuning. |
+   *All writes validate tweakable type (`int`/`float`) and clamp strictly inside `[min, max]` (`0xB4`/`0xB8`).*
+2. **Exact `FlowConnectionManager::getOutputPinInfo` Crash Proof (`rl_rmdwin10_f.dll+0x73426`):**
+   * Verified DX12 crash dump: `RDX = 0xFFFFFFFF` (invalid `IndirectedHandle`), `mov r8d, [rax+rdx*4]` → `0xC0000005`. Zero direct internal callers inside `rl_rmdwin10_f.dll`. Intentionally left unpatched on disk to avoid corrupting flow graphs.
+   * **Player guidance:** Avoid Alt-Tab during *AWE*/mission triggers, save regularly, and run Steam **Verify integrity** if recurring.
+3. **`volumetriclight.obj` Shader Bytecode Audit (Zero Disk Edits):**
+   * `pc_dx11\volumetriclight.obj`: `12` **`DXBC SM 5.0`** containers (`RDEF/ISGN/OSGN/SHEX/STAT`).
+   * `pc_dxil\volumetriclight.obj`: `12` **`DXBC SM 5.1`** containers (`RDEF/ISGN/OSGN/SHEX/STAT`).
+   * Kept untouched on disk so integrity checks stay clean; flush Type B black 3D frames anytime via `ESC → Options → Display → toggle Volumetric Lighting`.
+4. **Pause/Map Hitch (`CoherentGT`) & Large-Library Music Scaling (`FBC Walkman v0.7.1`):**
+   * Unpausing tears down and rebuilds menu UI elements (optional community fix: *Control Pause Stutter Fix*, Nexus `#166`).
+   * `FBC Walkman v0.7.1` upgrades large-library handling (`400–5,000+` tracks): zero-copy `shared_ptr` track snapshot, `ImGuiListClipper`, O(1) queue badges, and typing-isolated Search bar.
+5. **Sustained VRAM Over-Budget Handling (`v1.3.0`):** If `ControlTexturePoolGuard.log` logs the new `>=30 s` sustained over-budget `TIP:` alongside paging stutters, drop `MinPoolMB` to `1280` or `1024`, relax `MaxDroppedMipsCharacters=1` (or `-1`), or use `SmoothPerf_DX11`.
