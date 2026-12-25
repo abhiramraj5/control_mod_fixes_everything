@@ -438,6 +438,38 @@ PART 4: KNOWN IN-GAME GAMEPLAY BUGS, PROGRESSION SOFTLOCKS & WORKAROUNDS
 
 
 --------------------------------------------------------------------------------
+UPDATE v2.2.0 — STEAM DISCUSSIONS (870780) AUDIT & WALKMAN v0.7.0 SYNC
+--------------------------------------------------------------------------------
+- Read-only Dec 25, 2026 audit of Steam Discussions (870780) uncovered four
+  recurring community-verified stability issues now surfaced & guided cleanly
+  in ControlFixToolkit.ps1 (while keeping ControlTexturePoolGuard v1.2.1
+  iphlpapi.dll unchanged after verified 1h 49m DX12 runs with 0 crashes):
+  1. Windows 11 "Optimizations for windowed games" (SwapEffectUpgradeEnable):
+     Read-only check of HKCU\Software\Microsoft\DirectX\UserGpuPreferences
+     (DirectXUserGlobalSettings). Multi-GPU / RTX 30-50 setups hitting random
+     CTDs can turn it OFF in Settings -> System -> Display -> Graphics while
+     keeping Borderless (m_eWindowMode=1).
+  2. AMD Fluid Motion Frames (AFMF) 1-Second Freezes & Fullscreen Fallback:
+     Laptops like R9 6900HS + RX 6700S hit periodic 1s freezes with AFMF ON;
+     RX 7900 XT players reported mouse-pan stutter resolved by switching
+     Borderless -> Fullscreen. Disable AFMF/Anti-Lag/Chill/Enhanced Sync
+     per-game in Adrenalin, reset shader cache, or test -dx11.
+  3. RTX 30/40/50 RT + DLSS Launch / Save-Load Crash Mitigation:
+     Disable BOTH DLSS + RT in Main Menu -> load save -> re-enable in-game;
+     keep MSAA=0; lower RT bounces 8 -> 3; test NVIDIA Studio Driver or
+     rollback (580.88 / 595.79 / 610.88 / 616.92); clear DX shader cache.
+  4. Camera-Pan Sweet Spot, FPS Decay, Linux/Deck & BEX64 Startup Crashes:
+     * Capping 90-96 FPS smooths camera pan on 144Hz+ displays.
+     * Single-digit FPS decay / loading freeze -> Control Pause Stutter Fix
+       (Nexus #166) & shader cache reset.
+     * Steam Deck / Bazzite / Linux Communications Dept. crash -> add -dx11.
+     * BEX64 / ucrtbase.dll (0xc0000409) startup crash -> Verify integrity of
+       game files in Steam and regenerate renderer.ini.
+- Clarified GpuPreference=2 applies STRICTLY to dual-GPU hybrid laptops
+  ($hw.IsHybridLaptop), never single-GPU desktops.
+- Updated Menu [5] companion guidance to FBC Walkman: Astral Tape Deck v0.7.0.
+
+--------------------------------------------------------------------------------
 UPDATE v2.1.0 — OPT-IN COMPANION MOD: FBC WALKMAN: ASTRAL TAPE DECK
 --------------------------------------------------------------------------------
 - Why the Custom Music Player Is Kept Optional & Separate:
@@ -446,21 +478,23 @@ UPDATE v2.1.0 — OPT-IN COMPANION MOD: FBC WALKMAN: ASTRAL TAPE DECK
   * Bundling an audio plugin DLL directly inside the core fix pack would force
     extra hooks and AV quarantine noise on vanilla-music players.
   * Instead, ControlTexturePoolGuard v1.2.1 (iphlpapi.dll) keeps
-    LoadWalkmanPlugin=0 (OFF) by default, and Toolkit v2.1.0 adds a clear
+    LoadWalkmanPlugin=0 (OFF) by default, and Toolkit v2.1.0+ adds a clear
     interactive choice (Menu [5], Step [1] prompt, and -Mode Walkman
     -WalkmanMode On|Off|Skip) that explains the mod, creates the user's
     Music\My_Playlist\ folder, flips LoadWalkmanPlugin=1 only when requested
     and ControlWalkman.asi is present, and links directly to the official MIT
     release (zero silent downloads).
-- Companion Release: FBC Walkman: Astral Tape Deck (v0.5.0)
+- Companion Release: FBC Walkman: Astral Tape Deck (v0.7.0)
   https://github.com/abhiramraj5/control-fbc-walkman-astral-tape-deck/releases/latest
   * Exclusive to SHUM 1 + SHUM 2 (all arcade modes EXCEPT Ashtray Maze) and
-    Jukebox (Expeditions). Free-roam stays completely silent & untouched.
-  * Holding 'F' opens "Select your own song" with a one-click "Native" skip
-    button and SFX-safe recommended presets (Quiet 35%, Balanced* 55%, Loud 75%,
-    no slider) so dodge/shield/evade/levitate/pickup SFX stay crisp.
+    Jukebox (Expeditions). Outer free-roam stays silent (zero 'H' hotkey).
+  * Walking <=5.0m triggers the live puppet::Mixer PUT_ON headphone animation
+    (andro_m09_use_walkman_stand.binanimclip) and opens a sleek 388x492
+    single-playlist Ordered Queue picker (#1 -> #2 -> #3, NO shuffle; editable
+    in ESC Pause menu during matches; [X] / walk away / end plays TAKE_OFF).
   * Double-locked Ashtray Maze protection (Take Control untouched), 3.0s intro
-    wait + 1.5s fade-in, 1.2s fade-out, zero copyrighted audio bundled, 100%
+    wait + 1.5s fade-in, 1.2s fade-out, SFX-safe presets (Quiet 35%,
+    Balanced* 55%, Loud 75%, no slider), zero copyrighted audio bundled, 100%
     Steam Achievements safe.
   * Script #2 (Restore) removes PoolGuard cleanly while preserving any user
     Music\ library untouched.

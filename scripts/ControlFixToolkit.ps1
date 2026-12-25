@@ -528,10 +528,12 @@ function Get-HardwareProfile {
     } catch {}
 
     $winVerLabel = 'Windows'
+    $isWin11 = $false
     try {
         $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue
         if ($cv) {
-            $winMaj = if ([int]$cv.CurrentBuild -ge 22000) { 'Windows 11' } else { 'Windows 10' }
+            $isWin11 = ([int]$cv.CurrentBuild -ge 22000)
+            $winMaj = if ($isWin11) { 'Windows 11' } else { 'Windows 10' }
             $winVerLabel = "$winMaj $($cv.DisplayVersion) (Build $($cv.CurrentBuild))"
         }
     } catch {}
@@ -552,9 +554,13 @@ function Get-HardwareProfile {
     } catch {}
 
     $win11AutoHdrOn = $false
+    $win11OptWindowedGamesOn = $false
     try {
         $ugp = (Get-ItemProperty 'HKCU:\Software\Microsoft\DirectX\UserGpuPreferences' -Name 'DirectXUserGlobalSettings' -ErrorAction SilentlyContinue).DirectXUserGlobalSettings
         if ($ugp -and $ugp -match 'AutoHDREnable=1') { $win11AutoHdrOn = $true }
+        if ($isWin11) {
+            $win11OptWindowedGamesOn = (-not ($ugp -and $ugp -match 'SwapEffectUpgradeEnable=0'))
+        }
     } catch {}
 
     $oneDriveConflict = $false
@@ -588,7 +594,8 @@ function Get-HardwareProfile {
     $syncAdvice = Get-RefreshSyncAdvice -CurrentHz $screen.Hz -SupportedHz $screen.SupportedHz
 
     return [PSCustomObject]@{
-        WindowsVersion        = $winVerLabel
+        WindowsVersion          = $winVerLabel
+        IsWin11                 = $isWin11
         CpuName               = $cpuName
         CpuCores              = if ($cpu) { [int]$cpu.NumberOfCores } else { 4 }
         CpuThreads            = if ($cpu) { [int]$cpu.NumberOfLogicalProcessors } else { 4 }
@@ -603,7 +610,8 @@ function Get-HardwareProfile {
         VcRuntimeOk           = $vcRuntimeOk
         PowerPlanName         = $powerPlanName
         OnBattery             = $onBattery
-        Win11AutoHdrOn        = $win11AutoHdrOn
+        Win11AutoHdrOn          = $win11AutoHdrOn
+        Win11OptWindowedGamesOn = $win11OptWindowedGamesOn
         OneDriveDocsConflict  = $oneDriveConflict
         PrimaryGpu            = $primaryGpu
         AllGpus               = $gpus
@@ -1537,15 +1545,17 @@ function Write-DiagnosticReport {
     $hasFoundation = ($InstallDir -and (Test-Path -LiteralPath (Join-Path $InstallDir 'TheFoundationData')))
     $editionTag = if ($hasAwe -and $hasFoundation) { 'Ultimate Edition (Foundation + AWE)' } else { 'Base / Partial DLC' }
     if ($Hw.IsHybridLaptop) {
-        $warnings += "[i] Hybrid MUX / Optimus laptop detected: If LiveKernelEvent 1b8 black screens occur with Automatic Display Switching, set Display Mode to Optimus or Dedicated GPU Only and apply the Windows MPO tweak."
+        $warnings += "[i] Hybrid MUX / Optimus laptop detected (GpuPreference=2 applies ONLY on dual-GPU hybrid laptops, never single-GPU desktops): If LiveKernelEvent 1b8 black screens occur with Automatic Display Switching, set Display Mode to Optimus or Dedicated GPU Only and apply the Windows MPO tweak."
     }
     if ($gpuName -match 'RTX\s*50\d{2}') {
-        $warnings += "[!] RTX 50-Series (Blackwell) GPU detected ($gpuName): Known DX12 Ray Tracing hard freezes/resets occur on some driver branches (especially RT Reflections & Transparent Reflections). Keep RT OFF (or Opaque-only), update to the latest Game Ready driver (clean DDU install after GPU upgrades), use High Performance power plan, test HAGS/ReBAR OFF if hard freezes persist, or toggle RT ON only after loading into gameplay."
+        $warnings += "[!] RTX 50-Series (Blackwell) GPU detected ($gpuName): Known DX12 Ray Tracing launch/save-load crashes occur on some drivers (especially RT Reflections & Transparent Reflections). Fix: disable BOTH DLSS + RT in Main Menu -> load save -> re-enable in-game; keep MSAA=0; lower RT bounces (8 -> 3); try NVIDIA Studio Driver or rollback (580.88 / 595.79 / 610.88 / 616.92); clear DX shader cache; or test HAGS/ReBAR OFF."
     } elseif ($gpuName -match 'RTX\s*40\d{2}') {
-        $warnings += "[i] RTX 40-Series GPU detected ($gpuName): Cap FPS <= your monitor refresh rate (60-90 FPS if using >1000 Hz mice) to prevent Northlight high-FPS physics quirks; if random DX12 combat freezes occur, test HAGS OFF or switch to -dx11."
+        $warnings += "[i] RTX 40-Series GPU detected ($gpuName): Cap FPS <= your monitor refresh rate (60-96 FPS if mouse-pan feels rough or >1000 Hz mouse). If DX12 RT+DLSS crashes on load: disable BOTH DLSS + RT in Main Menu -> load save -> re-enable in-game; keep MSAA=0; lower RT bounces (8 -> 3); try Studio Driver or rollback (580.88 / 595.79 / 610.88 / 616.92); clear DX shader cache; or test HAGS OFF / -dx11."
+    } elseif ($gpuName -match 'RTX\s*30\d{2}') {
+        $warnings += "[i] RTX 30-Series GPU detected ($gpuName): If DX12 RT+DLSS crashes on launch or save load, disable BOTH DLSS + RT in Main Menu -> load save -> re-enable in-game; keep MSAA=0; clear DX shader cache; or test Studio Driver / rollback (610.88 / 595.79 / 580.88)."
     }
     if ($Hw.PrimaryGpu -and $Hw.PrimaryGpu.IsAmd) {
-        $warnings += "[i] AMD Radeon GPU detected ($gpuName): DLSS is disabled (m_eDLSSQuality=0). If frame pacing stutters, disable Radeon Anti-Lag / Chill / Enhanced Sync in Adrenalin Software."
+        $warnings += "[i] AMD Radeon GPU detected ($gpuName): DLSS is disabled (m_eDLSSQuality=0). If you see 1-second freezes or frame-pacing stutters, disable AMD Fluid Motion Frames (AFMF), Anti-Lag, Chill, and Enhanced Sync per-game in Adrenalin Software, reset shader cache, test -dx11, or switch Borderless -> Fullscreen (helps some RX 7900 XT mouse-pan stutters)."
         if ($Hw.HagsEnabled) {
             $warnings += "[!] Windows HAGS (Hardware-Accelerated GPU Scheduling) is ON: disable HAGS in Windows Graphics Settings if Adrenalin timeouts or DX12 stutters occur, or use -dx11."
         }
@@ -1631,13 +1641,17 @@ function Write-DiagnosticReport {
         }
     }
     $warnings += "[i] Type B Black Screen Tip (3D world black while HUD/white outlines stay visible): Press ESC -> Options -> Display -> toggle 'Volumetric Lighting' to flush the fog buffer immediately without restarting. Keep GPU clocks at stock."
-    $warnings += "[i] Steam Community Tip: Wait 1-2 min at the Main Menu after GPU driver updates for shader warm-up; press Alt+Enter (or toggle Fullscreen/Borderless) if transient DX12 audio/traversal stutter loops appear; test Steam Overlay OFF even without NVIDIA Alt+Z if random combat crashes occur."
+    $warnings += "[i] Steam Community Tip: Wait 1-2 min at the Main Menu after GPU driver updates for shader warm-up; press Alt+Enter (or toggle Fullscreen/Borderless) if transient DX12 audio/traversal stutter loops appear; cap at 90-96 FPS if 144Hz+ camera panning feels rough; test Steam Overlay OFF even without NVIDIA Alt+Z if random combat crashes occur."
+    $warnings += "[i] FPS Decay / Pause Stutter / Startup Crash Tip: If FPS drops to single digits until pausing (or loading freezes), try 'Control Pause Stutter Fix' (Nexus #166) & clear DX shader cache. For BEX64 / ucrtbase.dll (0xc0000409) startup crashes, run Steam 'Verify integrity of game files' and regenerate renderer.ini. On Steam Deck / Linux / Bazzite, add '-dx11' for Communications Dept. crashes."
     $warnings += "[i] Texture Pool Guard Tip: On 8 GB system RAM, single-channel RAM, or 6 GB GPUs with Ray Tracing ON, set MinPoolMB=1024 (or 1280) inside ControlTexturePoolGuard.ini if paging hitches occur."
     if ($Hw.PowerPlanName -match 'Power saver') {
         $warnings += "[!] Windows Power Plan is set to '$($Hw.PowerPlanName)': Switch to 'Balanced' or 'High performance' on AC power to stop micro-stutters and TDR timeouts."
     }
     if ($Hw.Win11AutoHdrOn -and (-not $Hw.WindowsHdrOn)) {
         $warnings += "[i] Windows 11 Auto HDR setting is enabled globally while SDR is active: Control v1.30+ handles HDR natively via m_eAllowHDR."
+    }
+    if ($Hw.Win11OptWindowedGamesOn) {
+        $warnings += "[i] Windows 11 'Optimizations for windowed games' is ON (SwapEffectUpgradeEnable != 0): if Control CTDs randomly on multi-GPU or RTX 30-50 systems, turn it OFF under Settings -> System -> Display -> Graphics (keep Borderless)."
     }
     if ($Hw.OneDriveDocsConflict) {
         $warnings += "[i] OneDrive sync overlaps Documents / Saved Games: Pause OneDrive syncing during long sessions if saves fail to write or stutter."
@@ -1677,6 +1691,7 @@ WINDOWS STABILITY STATUS:
   Windows MPO Disabled     : $($Hw.MpoDisabled) (OverlayTestMode=5 helps prevent 1b8 black screens)
   GPU TDR Timeout Guard    : $($Hw.TdrDelaySec)s (Recommended: 10s for heavy DX12 scenes & capture)
   Xbox Game Bar / GameDVR  : $(if ($Hw.GameDvrEnabled) { 'ON (Risk: disable for single-overlay safety)' } else { 'OFF (Safe)' })
+  Win11 Opt. Windowed Games: $(if ($Hw.IsWin11) { if ($Hw.Win11OptWindowedGamesOn) { 'ON (Try OFF in Win11 Graphics if CTDs occur)' } else { 'OFF' } } else { 'N/A (Windows 10)' })
   Audio Injector Services  : $audList
   Steam Overlay Disabled   : $($SteamOpt.SteamOverlayDisabled)
   Active Overlay/Hook Procs: $ovList
@@ -1824,11 +1839,12 @@ function Configure-OptionalWalkman {
         $wantEnable = $false
     } else {
         Write-Host ""
-        Write-Host "Optional Custom Music Player: FBC Walkman - Astral Tape Deck (v0.5.0)" -ForegroundColor Cyan
+        Write-Host "Optional Custom Music Player: FBC Walkman - Astral Tape Deck (v0.7.0)" -ForegroundColor Cyan
         Write-Host "  - Exclusive to SHUM 1 + SHUM 2 (all arcade modes EXCEPT Ashtray Maze) & Jukebox (Expeditions)" -ForegroundColor Gray
-        Write-Host "  - Hold 'F' on SHUM / Jukebox to open 'Select your own song' (+ Native skip button)" -ForegroundColor Gray
-        Write-Host "  - Smooth 3.0s intro wait + 1.5s fade-in, 1.2s fade-out, Quiet / Balanced* / Loud SFX-safe presets" -ForegroundColor Gray
-        Write-Host "  - 100% optional, zero copyrighted audio bundled, 100% Steam Achievements safe" -ForegroundColor Gray
+        Write-Host "  - Walk within 5m -> live PUT_ON headphone anim -> single-playlist Ordered Queue (#1->#2->#3, NO shuffle)" -ForegroundColor Gray
+        Write-Host "  - Edit queue in ESC Pause menu during matches | [X] / walk away / end triggers TAKE_OFF anim" -ForegroundColor Gray
+        Write-Host "  - 3.0s SHUM intro wait + 1.5s fade-in, 1.2s fade-out, Quiet / Balanced* / Loud SFX-safe presets" -ForegroundColor Gray
+        Write-Host "  - 100% optional, outer free-roam silent (no 'H' key), zero copyrighted audio, Steam Achievements safe" -ForegroundColor Gray
         Write-Host "  - Current status: LoadWalkmanPlugin=$(if ($currentlyOn) { '1 (ON)' } else { '0 (OFF)' }) | Plugin DLL: $(if ($asiPresent) { 'Installed' } else { 'Not installed yet' })" -ForegroundColor Gray
         Write-Host ""
         Write-Host "  [1] Keep OFF (Default - Vanilla Game Music Only)" -ForegroundColor White
@@ -1853,7 +1869,7 @@ function Configure-OptionalWalkman {
     if ($wantEnable -and (-not $asiPresent) -and $RequestedMode -eq 'Prompt') {
         Write-Host ""
         Write-Host "  [!] ControlWalkman.asi is not in plugins\ yet (this Fix Pack keeps audio plugins separate)." -ForegroundColor Yellow
-        Write-Host "      1. Download FBC_Walkman_Astral_Tape_Deck_v0.5.0.zip from:" -ForegroundColor Gray
+        Write-Host "      1. Download FBC_Walkman_Astral_Tape_Deck_v0.7.0.zip from:" -ForegroundColor Gray
         Write-Host "         $walkmanUrl" -ForegroundColor White
         Write-Host "      2. Extract its plugins\ folder into: $InstallDir" -ForegroundColor Gray
         Write-Host "      3. Drop your own .mp3/.flac/.wav/.ogg/.m4a songs into: $musicDir" -ForegroundColor Gray
