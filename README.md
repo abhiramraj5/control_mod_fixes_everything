@@ -1,12 +1,12 @@
 # Control & Control Ultimate Edition — Universal 1-Click Fix Pack
 
-![Latest Release](https://img.shields.io/badge/release-v2.3.0-2ea44f)
-![PoolGuard](https://img.shields.io/badge/ControlTexturePoolGuard-v1.3.0-0969da)
+![Latest Release](https://img.shields.io/badge/release-v2.4.0%20(final)-2ea44f)
+![PoolGuard](https://img.shields.io/badge/ControlTexturePoolGuard-v1.3.1-0969da)
 ![Platform](https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-0078d4)
 ![Stores](https://img.shields.io/badge/Stores-Steam%20%7C%20Epic%20%7C%20GOG-555555)
 ![License](https://img.shields.io/badge/license-MIT-blue)
 
-**Author:** `razzprime23` | **Download:** [**Latest Release (`v2.3.0`)**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) | **License:** [MIT](LICENSE.txt)
+**Author:** `razzprime23` | **Download:** [**Latest Final Release (`v2.4.0`)**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) | **License:** [MIT](LICENSE.txt)
 
 A safe, reversible, hardware-aware optimization and stability toolkit for **Control** and **Control Ultimate Edition** (Steam, Epic Games, and GOG — tested through **Update v1.30+ / Build `0.0.518.2177`**).
 
@@ -20,19 +20,19 @@ Engineered to resolve **black screens (`LiveKernelEvent 1b8` & volumetric `NaN` 
 * **Zero Game Binary Tampering:** Never patches or overwrites `Control.exe`, `Control_DX11.exe`, `Control_DX12.exe`, shaders, or `.rmdp` packfiles.
 * **Single Original Steam Shortcut:** Uses your existing *Control Ultimate Edition* Steam Play button / Desktop shortcut only — zero duplicate shortcuts or wrapper `.exe` files.
 * **100% Steam Achievements Safe & Fully Reversible:** Permanent backups are stored inside `backups\` and `<GameFolder>\_control_fixes_backups\`, and **`2-Restore Original Settings.bat`** reverts everything cleanly.
-* **Open-Source `iphlpapi.dll` Notice:** The **optional** DX12 `ControlTexturePoolGuard v1.3.0` proxy DLL (`optional\texture_pool_guard\iphlpapi.dll`, hardened with `-fvisibility=hidden -s --build-id=none -ffile-prefix-map`) uses standard DLL forwarding + exported tweakable lookup with **zero ReShade, zero overlay hooks, and zero telemetry** (plus an opt-in `LoadWalkmanPlugin=0` default flag for loading `plugins\ControlWalkman.asi` only if installed separately by the user). Full C++ source code and build scripts are included in `src\` and `tools\`. Some antivirus scanners or Nexus Mods temporarily quarantine newly uploaded proxy DLLs while scanning — you can inspect the source, skip installing it (DX11 never needs it), or compile it yourself.
+* **Open-Source `iphlpapi.dll` Notice:** The **optional** DX12 `ControlTexturePoolGuard v1.3.1` proxy DLL (`optional\texture_pool_guard\iphlpapi.dll`, hardened with `-fvisibility=hidden -s --build-id=none -ffile-prefix-map`) uses standard DLL forwarding + exported tweakable lookup with **zero ReShade, zero audio/plugin loaders, zero overlay hooks, and zero telemetry**. Full C++ source code and build scripts are included in `src\` and `tools\`. Some antivirus scanners or Nexus Mods temporarily quarantine newly uploaded proxy DLLs while scanning — you can inspect the source, skip installing it (DX11 never needs it), or compile it yourself.
 
 ---
 
 ## Quick Start (1-Click)
 
-1. Download **`Control_Universal_Fix_Pack_v2.3.0.zip`** from [**Releases**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) (or clone this repository) and extract it anywhere outside `Program Files`.
+1. Download **`Control_Universal_Fix_Pack_v2.4.0.zip`** from [**Releases**](https://github.com/abhiramraj5/control_mod_fixes_everything/releases/latest) (or clone this repository) and extract it anywhere outside `Program Files`.
 2. Close *Control* (and run **Verify integrity of game files** in Steam/Epic/GOG if the game recently crashed).
 3. Double-click **`1-Click Apply Control Fixes.bat`** and choose **`[1]`**.
    * **User-Permission-First:** Runs under standard user permissions and asks you to confirm your *Control* installation folder (auto-detected via Steam/Epic/GOG registry or selectable via Folder Picker / manual paste).
    * **Hardware-Aware & Refresh-Sync Audit (`v1.9.0`):** Automatically detects **true 64-bit GPU VRAM**, **system RAM**, **SSD vs mechanical HDD install**, **Ultimate Edition DLCs (`AWEData` + `TheFoundationData`)**, **battery vs AC power**, **DPI-independent native resolution & ALL supported refresh rates (Hz)**, **Windows HDR state**, **RTX 50-series / Blackwell RT crash risk**, **HAGS / ReBAR vendor rules**, **NVIDIA App Global DLSS Override**, and **Intel hybrid P-cores vs E-cores** — then gives plain-English exact sync guidance (`60 Hz` `1:1` / `120 Hz` `2:1` / `72 FPS` on fixed `144 Hz`) plus NVIDIA Alt+Z 60 FPS recording cadence tips.
    * **Preset Selection:** Pick **`[1] Smooth Playback & Max FPS`** (recommended: *Smooth 60 FPS Best Visuals* with `SpotLights=1` & `Foliage=1`), Pure DX11, Balanced, High/RT, or any exact preset manually (`1`–`8`).
-   * **Automatic Backups & Optional DX12 Texture Pool Guard (`v1.3.0`):** Backs up `renderer.ini` permanently in `backups\` and `<GameFolder>\_control_fixes_backups\`, and offers the optional zero-ReShade **`ControlTexturePoolGuard` (`iphlpapi.dll`)** for DX12 to **permanently stop blurry fast-travel / puzzle textures** (`4 GB → 1024 MB`, `6 GB → 1536 MB`, `8 GB → 2048 MB`, `12 GB+ → 3072 MB`, auto-seeds `MinPoolMB=1024` on `<=9 GB` RAM systems, keeps player/NPC textures crisp with `MaxDroppedMipsPlayer=0` / `MaxDroppedMipsCharacters=0` / `MaxTexReqMs=2.0`, logs extra Northlight runtime values read-only, validates `Volumetric Light:Enable Temporal Blur`, clamps `MinPoolMB` typos, skips loader-lock thread join on process exit, and safely rotates `.prev.log` without deleting locked logs; 100% removed by Script #2).
+   * **Automatic Backups & Optional DX12 Texture Pool Guard (`v1.3.1`):** Backs up `renderer.ini` permanently in `backups\` and `<GameFolder>\_control_fixes_backups\`, and offers the optional zero-ReShade **`ControlTexturePoolGuard` (`iphlpapi.dll`)** for DX12 to **permanently stop blurry fast-travel / puzzle textures** (`4 GB → 1024 MB`, `6 GB → 1536 MB`, `8 GB → 2048 MB`, `12 GB+ → 3072 MB`, auto-seeds `MinPoolMB=1024` on `<=9 GB` RAM systems, keeps player/NPC textures crisp with `MaxDroppedMipsPlayer=0` / `MaxDroppedMipsCharacters=0` / `MaxTexReqMs=2.0`, logs extra Northlight runtime values read-only, validates `Volumetric Light:Enable Temporal Blur`, clamps `MinPoolMB` typos, skips loader-lock thread join on process exit, and safely rotates `.prev.log` without deleting locked logs; 100% removed by Script #2).
    * **Steam-Unified Launch Options (Zero Extra Shortcuts):** Keeps **ONLY your original `Control Ultimate Edition` Steam shortcut**. On **Intel Hybrid P+E CPUs (`12th/13th/14th Gen / Core Ultra`)**, generates `cmd /c start "" /b /wait /affinity <HEX> %command% -dx12` (so Windows pins P-cores automatically). On **AMD Ryzen & standard CPUs (`11th Gen or older`)**, sets plain `-dx12` / `-dx11` (no `/affinity` needed!). Standalone `launchers\` are generated only for Epic/GOG users.
 4. **Recommended for DX12 & 1+ Hour Session Stability:** Double-click **`3-Apply Windows Stability Tweaks (Admin).bat`** to cleanly & reversibly apply CFG Off (per-EXE only) plus optional `[Y/N]` MPO fix, 10s TDR Guard, GameDVR Off, Defender/CFA Guard, and detected OEM audio injector pause.
 5. **In Steam (or Epic/GOG):** If Steam was open and you declined the automatic restart sync, paste the clipboard string (`Ctrl+V`) into *Control Ultimate Edition* → **Properties → General → Launch Options**, then launch from your original Steam icon.
@@ -40,7 +40,7 @@ Engineered to resolve **black screens (`LiveKernelEvent 1b8` & volumetric `NaN` 
 > **Who Really Needs Which Tweaks? (Required vs. Optional):**
 > * **Required on All PCs:** Script #1 (`1-Click Apply Control Fixes.bat`) + Launch API flag (`-dx12` / `-dx11`) + CFG Off (Step 1 of Script #3 for DX12 stutters).
 > * **Required ONLY on Intel Hybrid P+E CPUs (`12th Gen–Core Ultra`):** The `/affinity <HEX> %command%` string (automatically omitted on AMD Ryzen & older Intel CPUs!).
-> * **Recommended Optional Tweaks (Script #3 prompts `[Y/N]`):** Enable **MPO Fix** if you hit black screens (`1b8`), **10s TDR Guard + GameDVR Off + Defender/CFA Guard** for 1+ hour sessions/recording, **Audio Injector Pause** only if `Nahimic` or `ASUS Sonic Studio` is detected, and turn **Steam Overlay OFF** only when recording with another overlay (`NVIDIA Alt+Z` / Discord / AMD).
+> * **Recommended Optional Tweaks (Script #3 — fully reversible menu `[1]`–`[4]`):** Enable **MPO Fix** if you hit black screens (`1b8`), **10s TDR Guard + GameDVR Off + Defender/CFA Guard** for 1+ hour sessions/recording, and turn **Steam Overlay OFF** only when recording with another overlay (`NVIDIA Alt+Z` / Discord / AMD). **Leave `NahimicService` / Sonic Studio running (`[N]`, default)** if you use Nahimic EQ/surround — pausing it turns off Nahimic across ALL apps until restored via Script #3 Option `[3]`.
 
 ---
 
@@ -55,7 +55,7 @@ control_mod_fixes_everything/
 │   ├── ControlFixToolkit.ps1                    # Hardware audit, presets, PoolGuard, Steam sync, report
 │   └── Apply-WindowsTweaks.ps1                  # Per-EXE CFG, MPO, TDR, GameDVR, Defender/CFA, audio hooks
 ├── optional/texture_pool_guard/
-│   ├── iphlpapi.dll                             # Optional DX12 TexturePoolGuard v1.3.0 proxy (zero ReShade)
+│   ├── iphlpapi.dll                             # Optional DX12 TexturePoolGuard v1.3.1 proxy (zero ReShade)
 │   └── ControlTexturePoolGuard.ini              # User-editable PoolGuard configuration
 ├── src/                                         # Open-source C++ & generated proxy forwarding stubs
 │   ├── ControlTexturePoolGuard.cpp
@@ -79,11 +79,10 @@ control_mod_fixes_everything/
 
 | Menu Option | What It Does |
 | :--- | :--- |
-| **`[1]` Configure / Fix Control Game Settings** | Asks to confirm game folder, runs full hardware & refresh-sync audit, backs up `renderer.ini`, applies chosen preset, cleans stale `LSAO\cache_*` folders, binds **hybrid dual-GPU laptops only** to discrete GPU (`GpuPreference=2`), optionally installs `ControlTexturePoolGuard v1.3.0` for DX12, writes `DIAGNOSTIC_REPORT.txt`, and syncs/copies Steam Launch Options. |
-| **`[2]` Apply Windows Stability Tweaks Only** | Elevates `Apply-WindowsTweaks.ps1` via Admin UAC for Steps 1–6 below without modifying `renderer.ini`. |
-| **`[3]` Restore Original Settings (Uninstall)** | Restores original `renderer.ini`, removes `ControlTexturePoolGuard` (only if ours, plus `.ini`/`.log`/`.prev.log`), reverts `GpuPreference`, cleans duplicate shortcuts, and clears toolkit Steam Launch Options / Overlay overrides. |
+| **`[1]` Configure / Fix Control Game Settings** | Asks to confirm game folder, runs full hardware & refresh-sync audit, backs up `renderer.ini`, applies chosen preset, cleans stale `LSAO\cache_*` folders, binds **hybrid dual-GPU laptops only** to discrete GPU (`GpuPreference=2`), optionally installs `ControlTexturePoolGuard v1.3.1` for DX12, writes `DIAGNOSTIC_REPORT.txt`, and syncs/copies Steam Launch Options. |
+| **`[2]` Reversible Windows Stability Tweaks** | Opens `Apply-WindowsTweaks.ps1` via Admin UAC with an interactive menu: **`[1]` Apply**, **`[2]` View Status vs Backed-Up Originals**, **`[3]` Restore Audio Services ONLY (Nahimic / Sonic Studio)**, and **`[4]` Restore ALL Windows Tweaks**. |
+| **`[3]` Restore Original Settings (Uninstall)** | Restores original `renderer.ini` (safe even if *Control* was already uninstalled!), removes `ControlTexturePoolGuard` (only if ours, plus `.ini`/`.log`/`.prev.log`), reverts `GpuPreference`, cleans duplicate shortcuts, and clears toolkit Steam Launch Options / Overlay overrides. |
 | **`[4]` Clean Personal Backups/Reports** | Deletes local `backups\`, `launchers\`, and `DIAGNOSTIC_REPORT.txt` before zipping or sharing the folder publicly. Leaves your active game folder and `_control_fixes_backups\` untouched. |
-| **`[5]` Optional Custom Music Player (`FBC Walkman: Astral Tape Deck`)** | Explains and toggles `LoadWalkmanPlugin=0/1` for the optional separate **`SHÜM 1/2` & `Jukebox`** custom music player (leaves *Ashtray Maze* untouched; creates `Music\My_Playlist\` and links to the official GitHub Release — zero silent downloads!). |
 | **`[0]` Exit** | Exits cleanly without making changes. |
 
 Inside **`[1]`**, the **Goal Selection Menu** offers:
@@ -93,18 +92,23 @@ Inside **`[1]`**, the **Goal Selection Menu** offers:
 * **`[4]` High / Ultra + Optional Ray Tracing** *(for 8 GB+ GPUs)*
 * **`[5]` Choose Any Exact Preset Manually** *(pick directly from presets `1`–`8` in the Hardware Tiers table below)*
 
-### 2. Windows Stability Tweaks (`3-Apply Windows Stability Tweaks (Admin).bat`)
+### 2. Reversible Windows Stability Tweaks (`3-Apply Windows Stability Tweaks (Admin).bat`)
+
+Double-clicking opens a **4-option Admin menu**: **`[1]` Apply Tweaks** (`[Y/N]` per item — only Step 1 defaults to `Y`; Steps 2–6 default to **`N`**), **`[2]` View Live Status vs Saved Original Backups** (read-only), **`[3]` Restore Audio Services ONLY** *(fixes **Nahimic / ASUS Sonic Studio** immediately!)*, and **`[4]` Restore ALL Windows Tweaks** (works even after *Control* is uninstalled).
 
 Every registry/service tweak records its previous state under `HKLM:\SOFTWARE\ControlFixToolkit\Backup` so `Restore` restores exact original values (not blind deletes):
 
-| Step | Prompt | Exact Change | Purpose |
-| :--- | :--- | :--- | :--- |
-| **Step 1** | Automatic | `Set-ProcessMitigation` CFG **OFF** for `Control_DX12.exe` & `Control_DX11.exe` only | Stops DX12 indirect-call micro-stutters without weakening OS-wide CFG. |
-| **Step 2** | `[Y/N]` | `HKLM:\...\Dwm\OverlayTestMode = 5` *(previous state saved; reboot recommended)* | Fixes **Type A** Windows MPO / `LiveKernelEvent 1b8` black screens. |
-| **Step 3** | `[Y/N]` | `TdrDelay = 10`, `TdrDdiDelay = 10` *(only raised if `<10`; reboot recommended)* | Prevents `0x887A0006` (`DXGI_ERROR_DEVICE_HUNG`) 2s timeouts in heavy scenes or capture. |
-| **Step 4** | `[Y/N]` | `GameDVR_Enabled = 0`, `AppCaptureEnabled = 0` *(per user SID)* | Stops hidden Game Bar swapchain hooks causing `CoherentGTCore.dll` `0xc0000005` CTDs. |
-| **Step 5** | `[Y/N]` | Defender folder exclusion for Control folder + Controlled Folder Access EXE whitelist (if CFA enabled) | Eliminates `.rmdp` scan stutters and blocked saves under Ransomware Protection. |
-| **Step 6** | `[Y/N]` *(only if detected)* | Stops & sets `Nahimic*` / `SS3Svc` / `SSUService` / `AsusAudioService*` to `Manual` | Prevents OEM audio injector DX12 crashes while Realtek/Windows sound keeps working. |
+| Step | Default | Exact Change | Purpose |
+| :--- | :---: | :--- | :--- |
+| **Step 1** | `[Y]` | `Set-ProcessMitigation` CFG **OFF** for `Control_DX12.exe` & `Control_DX11.exe` only | Stops DX12 indirect-call micro-stutters without weakening OS-wide CFG. |
+| **Step 2** | `[N]` | `HKLM:\...\Dwm\OverlayTestMode = 5` *(previous state saved; reboot recommended)* | Fixes **Type A** Windows MPO / `LiveKernelEvent 1b8` black screens. |
+| **Step 3** | `[N]` | `TdrDelay = 10`, `TdrDdiDelay = 10` *(only raised if `<10`; reboot recommended)* | Prevents `0x887A0006` (`DXGI_ERROR_DEVICE_HUNG`) 2s timeouts in heavy scenes or capture. |
+| **Step 4** | `[N]` | `GameDVR_Enabled = 0`, `AppCaptureEnabled = 0` *(per user SID; keeps Game Bar ON on dual-CCD AMD X3D)* | Stops hidden Game Bar swapchain hooks causing `CoherentGTCore.dll` `0xc0000005` CTDs. |
+| **Step 5** | `[N]` | Defender folder exclusion for Control folder + Controlled Folder Access EXE whitelist (if CFA enabled) | Eliminates `.rmdp` scan stutters and blocked saves under Ransomware Protection. |
+| **Step 6** | `[N]` *(only if detected)* | Stops & sets `Nahimic*` / `SS3Svc` / `SSUService` / `AsusAudioService*` to `Manual` | **Warning:** disables Nahimic EQ/surround across ALL apps until restored via Option `[3]` or `[4]`! Skip unless hitting DX12 audio-injector crashes. |
+
+> **Nahimic Not Working After Pausing or Uninstalling *Control*?**  
+> Run **`3-Apply Windows Stability Tweaks (Admin).bat`** → **`[3] Restore Audio Services ONLY`** (or run `.\scripts\Apply-WindowsTweaks.ps1 -RestoreAudio` from an Admin PowerShell). It restores `NahimicService` to `Automatic`, starts it immediately, verifies `Status=Running`, and works even if *Control* has already been uninstalled. Close and reopen the Nahimic app afterward.
 
 ### 3. Command-Line (PowerShell) Usage — Advanced / Automation
 
@@ -121,40 +125,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\ControlFixToolkit
 # Restore game files & Steam settings
 powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\ControlFixToolkit.ps1" -Mode Restore -NoPause
 
-# Windows tweaks (apply Steps 1-5 non-interactively, or revert everything)
+# Windows tweaks (inspect status, fix Nahimic audio only, apply non-interactively, or revert ALL)
+powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Apply-WindowsTweaks.ps1" -Status -NoPause
+powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Apply-WindowsTweaks.ps1" -RestoreAudio -NoPause
 powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Apply-WindowsTweaks.ps1" -InstallDir "C:\Program Files (x86)\Steam\steamapps\common\Control" -AutoApplyAll -NoPause
 powershell -NoProfile -ExecutionPolicy Bypass -File ".\scripts\Apply-WindowsTweaks.ps1" -Restore -NoPause
 ```
 
-*Valid `-Mode` values:* `Menu`, `Auto`, `Restore`, `Preset`, `Launchers`, `Walkman`.  
-*Optional flag:* `-WalkmanMode Prompt|On|Off|Skip` (default `Prompt` — safe opt-in toggle for **`FBC Walkman: Astral Tape Deck`**).  
+*Valid `-Mode` values:* `Menu`, `Auto`, `Restore`, `Preset`, `Launchers`.  
 *Valid `-Preset` values:* `Auto`, `SmoothPerf_DX12`, `SmoothPerf_DX11`, `MinSpec4GB_DX11`, `Balanced6GB_DX12`, `VanillaSafe6GB_DX11`, `High8GB_DX12`, `HighRT8GB_DX12`, `NativeDLAA_DX12`.
 
 ### 4. Uninstall / Full Revert (`2-Restore Original Settings.bat`)
 
-1. Close *Control* (and Steam if you want `localconfig.vdf` Launch Options / Overlay overrides cleared automatically).
+1. Close *Control* (and Steam if you want `localconfig.vdf` Launch Options / Overlay overrides cleared automatically). Works even if you already uninstalled *Control*.
 2. Double-click **`2-Restore Original Settings.bat`**.
-3. It restores `renderer.ini`, removes `ControlTexturePoolGuard` (`iphlpapi.dll`, `.ini`, `.log`, `.prev.log` — only if installed by this toolkit), restores `GpuPreference`, removes any leftover duplicate Desktop shortcuts, and then asks **`[Y/N]`** whether to also revert Windows CFG, MPO, TDR, GameDVR, Defender/CFA, and audio injector changes (requires Admin UAC; reboot once after reverting MPO/TDR).
+3. It restores `renderer.ini`, removes `ControlTexturePoolGuard` (`iphlpapi.dll`, `.ini`, `.log`, `.prev.log` — only if installed by this toolkit), restores `GpuPreference`, removes any leftover duplicate Desktop shortcuts, and then asks **`[Y/N]`** whether to also revert **ALL Windows tweaks (CFG, MPO, TDR, GameDVR, Defender/CFA & Nahimic/audio services)** (requires Admin UAC; reboot once after reverting MPO/TDR).
 
 ---
 
-## Optional Companion Mod: **FBC Walkman: Astral Tape Deck** (`v0.7.1`)
-
-Want your own combat soundtrack inside *Control*'s **`SHÜM 1`**, **`SHÜM 2`**, and **`Jukebox` (Expeditions)** arenas without touching the base game?
-
-- **Official Companion Release:** [**FBC Walkman: Astral Tape Deck (`v0.7.1`)**](https://github.com/abhiramraj5/control-fbc-walkman-astral-tape-deck/releases/latest) *(MIT open-source, separate `.asi` plugin — **NOT** bundled inside this Fix Pack so vanilla players stay minimal & clean).*
-- **Why It's 100% Optional:** With `LoadWalkmanPlugin=0` (default), zero audio hooks load and there is zero effect on FPS, textures, or vanilla music.
-- **What It Does When Enabled (`Option [5]`):**
-  - **Exclusive `SHÜM 1` + `SHÜM 2` (all arcade modes) + `Jukebox` (Expeditions)** — outer free-roam stays completely silent with **zero `'H'` hotkey**.
-  - ***Ashtray Maze (`Take Control`)* 100% Untouched** — double-locked (`YIELDED: MAZE`).
-  - **Walk `<=5m` to `SHÜM 1/2` or `Jukebox`** → triggers live **`puppet::Mixer` `PUT_ON` headphone animation** → opens the sleek **`388×492` single-playlist Ordered Queue picker** (`#1 → #2 → #3`, **no shuffle**; edit anytime during a match via `ESC` Pause; `[X]` / walk away / end triggers `TAKE_OFF`).
-  - **Scales smoothly to large libraries (`400–5,000+` tracks, `v0.7.1`):** Zero-copy `shared_ptr` track snapshot, `ImGuiListClipper` (constant visible-row rendering), O(1) queue badges, and a **click-to-type Search bar** (`x` clear; typing keys isolated strictly while focused so gameplay controls stay untouched).
-  - **Smooth Intro Wait & Fade-In / Fade-Out** (`3.0 s` arcade intro wait + `1.5 s` fade-in, `1.2 s` fade-out) and **3 SFX-safe volume presets** (`Quiet 35%`, **`Balanced * 55%`**, `Loud 75%` — NO slider!) so *dodge, shield, evade, levitate, pickup,* and gunfire stay razor clear.
-  - **Zero copyrighted audio bundled**, **100% Steam Achievements safe**, and **uninstalls in 10 seconds** (Option `[5]` → `[1] Keep OFF` and delete `plugins\ControlWalkman.asi`; your `Music\` folder is preserved).
-
----
-
-## Optional `ControlTexturePoolGuard v1.3.0` (DX12 Blurry-Texture & Streaming Fix)
+## Optional `ControlTexturePoolGuard v1.3.1` (DX12 Blurry-Texture & Streaming Fix)
 
 Installed automatically (with `[Y/N]` confirmation) when selecting a DX12 preset in Script #1, or manually by copying **`optional\texture_pool_guard\iphlpapi.dll`** and **`ControlTexturePoolGuard.ini`** next to `Control_DX12.exe`. To uninstall manually, simply delete those two files (plus generated `.log` / `.prev.log`).
 
@@ -170,7 +159,6 @@ Installed automatically (with `[Y/N]` confirmation) when selecting a DX12 preset
 | `MaxTexReqMs` | `2.0` | **`v1.3.0`:** Per-update texture request time budget in ms (`1.0` stock → `2.0` snaps fast-travel puzzle signs sharp ~2× faster; clamped `0.5..8.0`, `-1` = leave stock). |
 | `LogExtraTweakables` | `1` | **`v1.3.0`:** `1` = Logs real runtime values/ranges (read-only) once for `Update Slices`, `High/Low water MB`, `Perform update async`, `Volumetric Light:Min/Max Temporal Blur`, `Bloom:Max Luminance`, and `SSR:Clamp luminance`. |
 | `EnableInDX11` | `0` | `0` = Off (recommended — DX11 has no pool-shrink bug); `1` = Also lift DX11 pool floor. |
-| `LoadWalkmanPlugin` | `0` | `0` = Off (default); `1` = Safely loads optional `plugins\ControlWalkman.asi` off the worker thread (if installed separately). |
 | `PollMs` | `250` | Worker poll interval in milliseconds. |
 | `LogIntervalSec` | `10` | Seconds between telemetry entries in `ControlTexturePoolGuard.log`. |
 
@@ -202,7 +190,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File ".\tools\build_pool_guard.ps
 | :--- | :--- | :--- |
 | **Type A: Full black screen while audio plays** | Fullscreen mode (`m_eWindowMode: 2`) + `m_eAllowHDR: 1` forced on SDR screens + Windows **MPO** composition / hybrid laptop display switching (`LiveKernelEvent 1b8`) + dual overlay hooks (`CoherentGTCore.dll`). | Switches to **Borderless (`1`)**, matches **`m_eAllowHDR`** strictly to Windows HDR state (`0` on SDR), provides **MPO fix (`OverlayTestMode=5`)**, and guides single-overlay isolation. |
 | **Type B: 3D scene black while HUD & white outlines stay visible** | Northlight **Volumetric Fog `NaN` / `Inf` propagation** (`volumetriclight.obj` / `deferredlight_volume.obj`, often seen in *The Foundation* / *Maintenance* / *AWE*) blanks the shaded 3D buffer while UI/wireframes draw afterward unaffected. | Instant zero-restart fix: **`ESC → Options → Display → toggle Volumetric Lighting`** (or toggle resolution) to flush the fog buffer. Keep GPU at stock clocks, or drop `m_eVolumeLightQuality: 0` if persistent. |
-| **Blurry / muddy textures after fast travel (unreadable puzzles & signs)** | Stock Low zeroes `m_eTextureResolution`/`m_eLodDetail`. Worse, in **DX12 (`renderer_rmdwin10_f.dll`)**, if free DXGI VRAM dips `<64 MB` during fast travel or capture, the engine runs a **one-way pool collapse down to `~100 MB`** and ramps mip blur to **`10.0` mips** permanently until you change Texture Resolution! | **`ControlTexturePoolGuard v1.3.0` (`iphlpapi.dll`, zero ReShade)** locks a safe VRAM-scaled floor (`1024`/`1536`/`2048`/`3072 MB`, auto-`1024` on `<=9 GB` RAM), adds `MaxDroppedMipsPlayer=0`, `MaxDroppedMipsCharacters=0`, and `MaxTexReqMs=2.0`, logs extra Northlight tweakables read-only, warns after 30s sustained VRAM over-budget, safely rotates `.prev.log`, and avoids loader-lock hangs — **zero EXE/DLL edits**, full source in `src/`. |
+| **Blurry / muddy textures after fast travel (unreadable puzzles & signs)** | Stock Low zeroes `m_eTextureResolution`/`m_eLodDetail`. Worse, in **DX12 (`renderer_rmdwin10_f.dll`)**, if free DXGI VRAM dips `<64 MB` during fast travel or capture, the engine runs a **one-way pool collapse down to `~100 MB`** and ramps mip blur to **`10.0` mips** permanently until you change Texture Resolution! | **`ControlTexturePoolGuard v1.3.1` (`iphlpapi.dll`, zero ReShade)** locks a safe VRAM-scaled floor (`1024`/`1536`/`2048`/`3072 MB`, auto-`1024` on `<=9 GB` RAM), adds `MaxDroppedMipsPlayer=0`, `MaxDroppedMipsCharacters=0`, and `MaxTexReqMs=2.0`, logs extra Northlight tweakables read-only, warns after 30s sustained VRAM over-budget, safely rotates `.prev.log`, and avoids loader-lock hangs — **zero EXE/DLL edits**, full source in `src/`. |
 | **Ghosting, bright/dark silhouette aura, hair fizzle & foggy edge halos** | `m_eVolumeLightQuality: 0` (coarse 3D fog grid) + `m_ePostProcessQuality: 0` (low-res edge filtering) + `720p` CNN disocclusion trails, **OR** sub-1440p Transformer hair-dither fizzle (`m_bDLSSLegacyModel: false` at `<1440p`), **OR** NVIDIA App Global **DLSS Override (`Latest` / Preset M)** oversharpening ringing + Film Grain / Motion Blur. | Uses **Medium Volumetrics (`1`)** + **High Post-Processing (`1`)** + **Ultra LOD (`2`)** + **High Shadow Filtering (`1`)**; auto-selects **83.3% (`1600x900` at 1080p) CNN (`m_bDLSSLegacyModel: true`)** at 1080p (zero hair fizzle) and native **Transformer (`false`)** at 1440p/4K (`>=7.5 GB`); disables Grain/Blur/DoF and checks NVIDIA DLSS Override. |
 | **DX12 micro-stutters, long-session `0x887A0006` & combat hitches** | Windows **Control Flow Guard (CFG)** validation overhead + default **2s TDR GPU timeout** during heavy physics/capture + Windows Defender real-time `.rmdp` scans + 120–240 Hz VSync step-down drops. | Disables **CFG** *strictly* for `Control_DX12.exe` / `Control_DX11.exe`, sets reversible **10s TDR Guard (`TdrDelay=10`)**, adds optional **Defender folder exclusion + CFA whitelist**, disables `GameDVR` / detects **Nahimic & ASUS Sonic Studio**, and disables in-game VSync (`m_eVSync: 0`). |
 | **Random crashes on Intel Hybrid CPUs** | Northlight engine (`rl_rmdwin10_f.dll`) thread scheduling conflicts when Windows moves threads onto Efficiency (E) cores (*Ashtray Maze* / *Foundation*). | Uses Steam Launch Options (`cmd /c start "" /b /wait /affinity <HEX> %command% -dx12`) so your **original Steam shortcut** pins P-cores automatically with zero extra shortcuts (`launchers\` for Epic/GOG). |
@@ -270,7 +258,6 @@ Verified directly against *Control Ultimate Edition* (`Build 0.0.518.2177`) bina
 2. **Native Flow-Graph Crash (`rl_rmdwin10_f.dll+0x73426`, `0xC0000005`):** Register-level crash dump proof confirms `FlowConnectionManager::getOutputPinInfo` received **`RDX = 0xFFFFFFFF`** (invalid `IndirectedHandle`) and executed `mov r8d, [rax+rdx*4]`. *Why we don't blindly patch it:* `getOutputPinInfo` has no internal callers in `rl_rmdwin10_f.dll`, and faking a return pointer could silently corrupt flow graphs or quest states. **Player action:** save often, avoid Alt-Tab during *AWE*/mission triggers, and verify game files if repeated.
 3. **Shader Container Audit (`volumetriclight.obj`):** Confirmed `data\shaders\build\pc_dx11\volumetriclight.obj` is **`DXBC SM 5.0`** (`12` containers) and `pc_dxil\volumetriclight.obj` is **`DXBC SM 5.1`** (`12` containers, `RDEF/ISGN/OSGN/SHEX/STAT`). Left untouched on disk so Steam *Verify integrity* stays clean and zero hash warnings occur. **Player action on Type B black 3D frames:** press `ESC → Options → Display → toggle Volumetric Lighting` to flush the buffer instantly.
 4. **Menu / Pause Hitch Root Cause (`CoherentGT`):** *Control* tears down and rebuilds pause/map UI elements on unpause, causing a trademark half-second hitch; search **enzocap's *Control Pause Stutter Fix*** (`Nexus #166`) if it bothers you (note: keep only one compatible proxy loader if stacking mods).
-5. **Large-Library Performance (`FBC Walkman v0.7.1`):** Fixed a scaling bottleneck for players with **`400–5,000+` custom tracks** (zero-copy `shared_ptr` snapshot, `ImGuiListClipper`, O(1) queue badges, and typing-isolated Search bar).
 
 ---
 
@@ -295,11 +282,12 @@ Verified directly against *Control Ultimate Edition* (`Build 0.0.518.2177`) bina
 
 | Version | Key Changes |
 | :--- | :--- |
-| **`v2.3.0`** *(Latest)* | **Northlight Engine Binary Audit + `PoolGuard v1.3.0` + `FBC Walkman v0.7.1` Sync:** Verified **13 live `renderer_rmdwin10_f.dll` tweakables**, register-level **`rl_rmdwin10_f.dll+0x73426` (`RDX=0xFFFFFFFF`)** crash proof, and **`pc_dx11`/`pc_dxil` `volumetriclight.obj` (`SM 5.0`/`5.1`)** container audit. `PoolGuard v1.3.0` (`360,960` B, `[ALL LIVE TESTS PASSED]`, `0` leaks) adds **`MaxDroppedMipsPlayer=0`**, **`MaxDroppedMipsCharacters=0`**, **`MaxTexReqMs=2.0`**, read-only **`LogExtraTweakables=1`**, and 30s sustained VRAM over-budget tips (every tweak `-1` reversible!). Live in-game telemetry verification ongoing; public guides updated with full Northlight notes & how to handle issues. |
-| **`v2.2.0`** | **Steam Discussions (`870780`) Dec 2026 Audit + `FBC Walkman v0.7.0` Sync:** Adds read-only **Windows 11 *"Optimizations for windowed games"*** registry audit (`SwapEffectUpgradeEnable`), **AMD `AFMF` Off** 1s-freeze warning & Fullscreen fallback (`RX 7900 XT`), **RTX 30/40/50** Main Menu disable-both **DLSS+RT → load → re-enable** / `MSAA=0` / RT bounces `8→3` / Studio Driver & rollback (`580.88`, `595.79`, `610.88`, `616.92`) tips, **`90–96 FPS`** camera-pan sweet spot, FPS decay / Pause Stutter Fix, **Steam Deck / Bazzite `-dx11`**, **`BEX64 / ucrtbase.dll 0xc0000409`** Verify Integrity note, explicit hybrid-laptop-only **`GpuPreference=2`** label, and refreshes Menu `[5]` description to **`FBC Walkman v0.7.0`**. |
-| **`v2.1.0`** | **Optional Custom Music Player Choice (`FBC Walkman: Astral Tape Deck`):** Adds Menu **`[5]`**, post-PoolGuard prompt, and `-Mode Walkman -WalkmanMode On\|Off\|Skip` with plain-English explanation, safe `LoadWalkmanPlugin=0` default, automatic `Music\My_Playlist\` creation, official GitHub Release link (zero silent downloads), and Restore safety preserving user songs. |
+| **`v2.4.0`** *(Final)* | **Final Release — Reversible Windows Tweaks Menu, Nahimic Recovery & Pure Core Fix Pack (`PoolGuard v1.3.1`):** Removed the optional custom music player integration everywhere (`LoadWalkmanPlugin`, Menu `[5]`, `-Mode Walkman`) so the toolkit stays 100% focused on stability & performance. Upgraded **`Apply-WindowsTweaks.ps1`** with a **4-option Admin menu**, **`-Status`** (live values vs saved originals), **`-RestoreAudio`** (fixes **`NahimicService` / Sonic Studio** stopped/Manual immediately, even after *Control* is uninstalled!), safe **`[N]` defaults** with clear system-wide Nahimic EQ warnings on Step 6, and clearer `2-Restore Original Settings.bat` prompt (reverts CFG, MPO, TDR, GameDVR, Defender/CFA & audio services). Rebuilt hardened **`PoolGuard v1.3.1`** (`-Wall -Wextra -Werror`, zero plugin loader, `0` leaks). |
+| **`v2.3.0`** | **Northlight Engine Binary Audit + `PoolGuard v1.3.0`:** Verified **13 live `renderer_rmdwin10_f.dll` tweakables**, register-level **`rl_rmdwin10_f.dll+0x73426` (`RDX=0xFFFFFFFF`)** crash proof, and **`pc_dx11`/`pc_dxil` `volumetriclight.obj` (`SM 5.0`/`5.1`)** container audit. `PoolGuard v1.3.0` added **`MaxDroppedMipsPlayer=0`**, **`MaxDroppedMipsCharacters=0`**, **`MaxTexReqMs=2.0`**, read-only **`LogExtraTweakables=1`**, and 30s sustained VRAM over-budget tips (every tweak `-1` reversible!). |
+| **`v2.2.0`** | **Steam Discussions (`870780`) Dec 2026 Audit:** Added read-only **Windows 11 *"Optimizations for windowed games"*** registry audit (`SwapEffectUpgradeEnable`), **AMD `AFMF` Off** 1s-freeze warning & Fullscreen fallback (`RX 7900 XT`), **RTX 30/40/50** Main Menu disable-both **DLSS+RT → load → re-enable** / `MSAA=0` / RT bounces `8→3` / Studio Driver & rollback (`580.88`, `595.79`, `610.88`, `616.92`) tips, **`90–96 FPS`** camera-pan sweet spot, FPS decay / Pause Stutter Fix, **Steam Deck / Bazzite `-dx11`**, **`BEX64 / ucrtbase.dll 0xc0000409`** Verify Integrity note, and explicit hybrid-laptop-only **`GpuPreference=2`** label. |
+| **`v2.1.0`** | *(Superseded in `v2.4.0`)* Added Menu `[5]` optional plugin toggle (removed in final `v2.4.0` release). |
 | **`v2.0.0`** | **Universal All-Hardware & Binary-Hardening Release:** Gates hybrid P/E `/affinity` strictly to `GenuineIntel`; protects **AMD Dual-CCD X3D (`7900X3D/7950X3D/9900X3D/9950X3D`)** Game Bar (`amd3dvcache` core parking — disables `AppCapture` only!); adds **AMD Anti-Lag/Chill/Enhanced Sync**, **NVIDIA GTX**, **Intel/AMD iGPU (`70%` scaling)**, **ARM64**, **VBS/HVCI**, and **Game Pass** checks; hardens **`PoolGuard v1.2.1`** (`356 KB`, `-fvisibility=hidden -s --build-id=none -ffile-prefix-map`). |
-| **`v1.9.0`** | Steam Discussions (`870780`) update: RTX 50-series Blackwell RT warning, broadened HAGS/ReBAR guidance, mechanical **HDD vs SSD** streaming check, `Ultimate Edition` DLC line, `60–90 FPS`/Steam Overlay/shader warm-up/`Alt+Enter` tips, `v1.30` FAQ, Proton note, and **`PoolGuard v1.2.0`** opt-in `LoadWalkmanPlugin=0` loader (default OFF). |
+| **`v1.9.0`** | Steam Discussions (`870780`) update: RTX 50-series Blackwell RT warning, broadened HAGS/ReBAR guidance, mechanical **HDD vs SSD** streaming check, `Ultimate Edition` DLC line, `60–90 FPS`/Steam Overlay/shader warm-up/`Alt+Enter` tips, `v1.30` FAQ, Proton note. |
 | **`v1.8.2`** | Fixed `Launch-Control-Optimized.ps1` escaped-quote regex (`\"\"`) for P-core Steam commands; `PoolGuard v1.1.2` removes redundant `DeleteFileW` after `MoveFileExW` rotation; added *Investigations Sector (`AWE`)* softlock fixes & Dec 21 PTS capture audit (`0` gaps > 25 ms). |
 | **`v1.8.1`** | `PoolGuard v1.1.1` `lpvReserved` loader-lock-safe detach, bool validation for `Volumetric Light:Enable Temporal Blur`, `MinPoolMB` clamping; lossless `OverlayTestMode` backup/restore & `$backupPath` CFA fix; `144 Hz` Alt+Z recording tips. |
 | **`v1.8.0`** | Universal refresh-sync math (`EnumDisplaySettingsW`), `Smooth 60 FPS Best Visuals` (`SpotLights=1`, `Foliage=1`), `PoolGuard v1.1.0` (`.prev.log` rotation, over-budget tags, `<=9 GB` RAM auto-seed), and `CONTROL_ENGINE_KNOWLEDGE_BASE.md`. |

@@ -414,10 +414,8 @@ PART 4: KNOWN IN-GAME GAMEPLAY BUGS, PROGRESSION SOFTLOCKS & WORKAROUNDS
         Steam Overlay combat-crash test tip, 60-90 FPS cap for >1000 Hz mice,
         v1.30 FAQ (native HDR / 10-bit SDR / Ultra RT / 48:9 Ultrawide + FOV),
         and Steam Deck / Linux Proton Experimental black-screen note.
-    - PoolGuard v1.2.0 adds optional LoadWalkmanPlugin=0 (OFF by default) on
-      the background worker thread (never under DllMain loader lock) so players
-      who install the separate ControlWalkman.asi custom music player do not
-      need a second proxy DLL and stay compatible with winmm.dll mods.
+    - (Historical v1.9.0 note: optional plugin loader added in PoolGuard v1.2.0
+      was cleanly removed in final v2.4.0 / PoolGuard v1.3.1.)
 15. v2.0.0 / PoolGuard v1.2.1 Universal All-Hardware & Binary Hardening:
     - Fixed CPU topology bug: gated hybrid P/E /affinity strictly to
       GenuineIntel CPUs (prevents falsely restricting AMD Ryzen dual-CCD X3D
@@ -438,7 +436,41 @@ PART 4: KNOWN IN-GAME GAMEPLAY BUGS, PROGRESSION SOFTLOCKS & WORKAROUNDS
 
 
 --------------------------------------------------------------------------------
-UPDATE v2.3.0 — NORTHLIGHT ENGINE BINARY AUDIT, POOLGUARD v1.3.0 & WALKMAN v0.7.1
+UPDATE v2.4.0 (FINAL RELEASE) — REVERSIBLE WINDOWS TWEAKS, NAHIMIC RECOVERY
+& PURE CORE FIX PACK (POOLGUARD v1.3.1)
+--------------------------------------------------------------------------------
+1. Fully Reversible Windows Tweaks & Nahimic Recovery (Apply-WindowsTweaks.ps1):
+   - Cause of "Nahimic stopped working":
+     Script #3 Step 6 paused NahimicService (Automatic -> Manual) to prevent
+     DX12 audio-injector crashes. Because 2-Restore Original Settings.bat only
+     mentioned "CFG and MPO" in its Y/N prompt, players who skipped it (or
+     uninstalled Control before restoring) were left with NahimicService stuck
+     on Stopped/Manual, breaking the Nahimic EQ/surround app system-wide!
+   - Fixed in v2.4.0:
+     * 3-Apply Windows Stability Tweaks (Admin).bat now opens a 4-option menu:
+       [1] Apply Windows Tweaks (Steps 2-6 default safely to [N])
+       [2] View Live Status vs Saved Original Backups (-Status, read-only)
+       [3] Restore Audio Services ONLY (-RestoreAudio — immediately restores
+           NahimicService / ASUS Sonic Studio to Automatic/original + starts it,
+           even after Control is uninstalled!)
+       [4] Restore ALL Windows Tweaks (-Restore — CFG, MPO, TDR, GameDVR,
+           Defender/CFA & audio services; preserves exact original values)
+     * Step 6 now prints a clear WARNING that pausing NahimicService turns off
+       Nahimic EQ/surround across ALL apps until restored, and defaults to [N].
+     * 2-Restore Original Settings.bat now explicitly lists CFG, MPO, TDR,
+       GameDVR, Defender & Nahimic/audio services in its prompt and works
+       safely even after Control has been uninstalled.
+
+2. Pure Core Fix Pack (Custom Music Player Integration Removed):
+   - Removed LoadWalkmanPlugin, Menu [5], and -Mode Walkman so this final fix
+     pack contains zero audio/plugin loaders and focuses 100% on stability,
+     texture clarity, and hardware-matched performance.
+   - Rebuilt ControlTexturePoolGuard v1.3.1 (iphlpapi.dll, hardened
+     -Wall -Wextra -Werror -fvisibility=hidden -s --build-id=none) with the
+     plugin loader completely removed.
+
+--------------------------------------------------------------------------------
+UPDATE v2.3.0 — NORTHLIGHT ENGINE BINARY AUDIT & POOLGUARD v1.3.0
 --------------------------------------------------------------------------------
 1. 13 Live Runtime Tweakables Verified (xrefs=1 in renderer_rmdwin10_f.dll):
    - Active in ControlTexturePoolGuard v1.3.0 (all type-checked, range-clamped
@@ -485,18 +517,13 @@ UPDATE v2.3.0 — NORTHLIGHT ENGINE BINARY AUDIT, POOLGUARD v1.3.0 & WALKMAN v0.
      frames (HUD/white outlines stay visible), press ESC -> Options -> Display
      -> toggle Volumetric Lighting to flush the fog buffer immediately.
 
-4. Pause/Map Menu Stutter & Companion FBC Walkman v0.7.1:
+4. Pause/Map Menu Stutter:
    - Control's UI layer tears down & rebuilds pause/map assets on unpause,
      causing a trademark hitch; optional community fix: Control Pause Stutter
      Fix (Nexus #166).
-   - Companion mod FBC Walkman: Astral Tape Deck v0.7.1 eliminates a scaling
-     bottleneck for large music libraries (400-5,000+ songs): zero-copy
-     shared_ptr track snapshots (0 allocs/frame), ImGuiListClipper (~11 visible
-     rows), O(1) queue badge lookup, and a click-to-type Search bar isolated
-     strictly while focused (zero 'H' key, zero WASD/combat interference).
 
 --------------------------------------------------------------------------------
-UPDATE v2.2.0 — STEAM DISCUSSIONS (870780) AUDIT & WALKMAN v0.7.0 SYNC
+UPDATE v2.2.0 — STEAM DISCUSSIONS (870780) AUDIT
 --------------------------------------------------------------------------------
 - Read-only Dec 25, 2026 audit of Steam Discussions (870780) uncovered four
   recurring community-verified stability issues now surfaced & guided cleanly
@@ -525,36 +552,3 @@ UPDATE v2.2.0 — STEAM DISCUSSIONS (870780) AUDIT & WALKMAN v0.7.0 SYNC
        game files in Steam and regenerate renderer.ini.
 - Clarified GpuPreference=2 applies STRICTLY to dual-GPU hybrid laptops
   ($hw.IsHybridLaptop), never single-GPU desktops.
-- Updated Menu [5] companion guidance to FBC Walkman: Astral Tape Deck v0.7.0.
-
---------------------------------------------------------------------------------
-UPDATE v2.1.0 — OPT-IN COMPANION MOD: FBC WALKMAN: ASTRAL TAPE DECK
---------------------------------------------------------------------------------
-- Why the Custom Music Player Is Kept Optional & Separate:
-  * Control Universal Fix Pack stays 100% focused on stability, black screens,
-    texture pool collapse, stutter removal, and hardware-matched presets.
-  * Bundling an audio plugin DLL directly inside the core fix pack would force
-    extra hooks and AV quarantine noise on vanilla-music players.
-  * Instead, ControlTexturePoolGuard v1.2.1 (iphlpapi.dll) keeps
-    LoadWalkmanPlugin=0 (OFF) by default, and Toolkit v2.1.0+ adds a clear
-    interactive choice (Menu [5], Step [1] prompt, and -Mode Walkman
-    -WalkmanMode On|Off|Skip) that explains the mod, creates the user's
-    Music\My_Playlist\ folder, flips LoadWalkmanPlugin=1 only when requested
-    and ControlWalkman.asi is present, and links directly to the official MIT
-    release (zero silent downloads).
-- Companion Release: FBC Walkman: Astral Tape Deck (v0.7.1)
-  https://github.com/abhiramraj5/control-fbc-walkman-astral-tape-deck/releases/latest
-  * Exclusive to SHUM 1 + SHUM 2 (all arcade modes EXCEPT Ashtray Maze) and
-    Jukebox (Expeditions). Outer free-roam stays silent (zero 'H' hotkey).
-  * Walking <=5.0m triggers the live puppet::Mixer PUT_ON headphone animation
-    (andro_m09_use_walkman_stand.binanimclip) and opens a sleek 388x492
-    single-playlist Ordered Queue picker (#1 -> #2 -> #3, NO shuffle; editable
-    in ESC Pause menu during matches; [X] / walk away / end plays TAKE_OFF).
-  * Scales cleanly to 400-5,000+ tracks (zero-copy snapshot, ImGuiListClipper,
-    O(1) queue map, click-to-type Search bar isolated strictly while focused).
-  * Double-locked Ashtray Maze protection (Take Control untouched), 3.0s intro
-    wait + 1.5s fade-in, 1.2s fade-out, SFX-safe presets (Quiet 35%,
-    Balanced* 55%, Loud 75%, no slider), zero copyrighted audio bundled, 100%
-    Steam Achievements safe.
-  * Script #2 (Restore) removes PoolGuard cleanly while preserving any user
-    Music\ library untouched.

@@ -1,26 +1,27 @@
-<#
+﻿<#
 .SYNOPSIS
-    Applies or restores Windows-level long-session stability fixes for Control & Control Ultimate Edition.
+    Applies, inspects, or fully reverses Windows-level stability tweaks for Control & Control Ultimate Edition.
 .DESCRIPTION
-    Author: razzprime23
-    1. Disables Control Flow Guard (CFG) per-executable ONLY for Control_DX12.exe and Control_DX11.exe
-       (community / PCGamingWiki fix for DX12 stutters without weakening system-wide CFG).
-    2. Optionally disables Windows Multiplane Overlay (MPO) via HKLM\...\Dwm\OverlayTestMode=5
-       (prevents LiveKernelEvent 1b8 / overlay black screens on affected Windows 10/11 displays).
-    3. Optionally sets GPU TDR Timeout Guard (TdrDelay=10, TdrDdiDelay=10) to prevent 0x887A0006
-       DXGI_ERROR_DEVICE_HUNG resets during heavy boss scenes (Anchor/Former/Ashtray Maze) or capture.
-    4. Optionally disables Xbox Game Bar / GameDVR background hooks to avoid CoherentGTCore.dll
-       0xc0000005 triple-overlay collisions alongside NVIDIA / Steam / Discord overlays.
-    5. Optionally adds a reversible Windows Defender exclusion for the Control folder to prevent
-       real-time scanning stalls while streaming .rmdp archives across sector transitions.
-    6. Detects active Nahimic Audio injector services (which can crash DX12 long sessions) and offers
-       optional reversible pausing while keeping Realtek speakers functional.
+    Author: razzprime23 (MIT License)
+    Every single setting saves its exact previous state under HKLM:\SOFTWARE\ControlFixToolkit\Backup
+    so you can inspect live values (-Status), restore OEM audio services only (-RestoreAudio,
+    fixing Nahimic / ASUS Sonic Studio immediately), or revert ALL Windows tweaks cleanly (-Restore)
+    even after Control has been uninstalled.
+    1. Per-executable Control Flow Guard (CFG) OFF ONLY for Control_DX12.exe & Control_DX11.exe.
+    2. Optional Windows Multiplane Overlay (MPO) fix (OverlayTestMode = 5).
+    3. Optional GPU TDR Timeout Guard (TdrDelay = 10, TdrDdiDelay = 10).
+    4. Optional Xbox Game Bar / GameDVR background capture disable (keeps Game Bar ON for dual-CCD AMD X3D).
+    5. Optional Windows Defender folder exclusion + Controlled Folder Access EXE whitelist.
+    6. Optional OEM Audio Injector pause (Nahimic / ASUS Sonic Studio) — default N, warns clearly that
+       pausing NahimicService disables Nahimic EQ/surround across ALL apps until restored!
 #>
 [CmdletBinding()]
 param(
     [string]$InstallDir = '',
     [string]$UserSid = '',
     [switch]$Restore,
+    [switch]$RestoreAudio,
+    [switch]$Status,
     [switch]$AutoApplyAll,
     [switch]$NoPause
 )
@@ -31,12 +32,13 @@ if (-not $UserSid) {
 }
 
 $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-if (-not $isAdmin) {
-    Write-Host "[!] Administrator privileges are required for Windows CFG / DWM / TDR / Defender tweaks." -ForegroundColor Yellow
+if ((-not $Status) -and (-not $isAdmin)) {
+    Write-Host "[!] Administrator privileges are required to modify or restore Windows CFG / DWM / TDR / Defender / Services." -ForegroundColor Yellow
     $argList = "-NoProfile -ExecutionPolicy Bypass -File `"$($MyInvocation.MyCommand.Path)`""
     if ($InstallDir) { $argList += " -InstallDir `"$InstallDir`"" }
     if ($UserSid) { $argList += " -UserSid `"$UserSid`"" }
     if ($Restore) { $argList += " -Restore" }
+    if ($RestoreAudio) { $argList += " -RestoreAudio" }
     if ($AutoApplyAll) { $argList += " -AutoApplyAll" }
     if ($NoPause) { $argList += " -NoPause" }
     Start-Process powershell -Verb RunAs -ArgumentList $argList
@@ -47,6 +49,7 @@ $dwmPath = 'HKLM:\SOFTWARE\Microsoft\Windows\Dwm'
 $gfxPath = 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers'
 $backupPath = 'HKLM:\SOFTWARE\ControlFixToolkit\Backup'
 $hasProcMitigation = ($null -ne (Get-Command Set-ProcessMitigation -ErrorAction SilentlyContinue))
+$injectorPattern = '^(NahimicService|Nahimic.*|SS3Svc.*|SSUService|AsusAudioService.*|AVolute.*)$'
 
 function Get-UserHiveRoot {
     param([string]$Sid)
@@ -103,38 +106,163 @@ function Save-OriginalRegValue {
     New-ItemProperty -Path $backupPath -Name $BackupName -Value $stored -PropertyType String -Force | Out-Null
 }
 
+function Get-BackupValue {
+    param([string]$Name)
+    if (-not (Test-Path $backupPath)) { return $null }
+    try { return (Get-ItemProperty $backupPath -Name $Name -ErrorAction Stop).$Name } catch { return $null }
+}
+
+function Remove-BackupKeyIfEmpty {
+    if (-not (Test-Path $backupPath)) { return }
+    try {
+        $props = (Get-Item -Path $backupPath -ErrorAction Stop).Property
+        if (-not $props -or $props.Count -eq 0) {
+            Remove-Item -Path $backupPath -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    } catch {}
+}
+
 function Restore-OriginalRegDword {
     param([string]$BackupName, [string]$TargetPath, [string]$TargetValueName, [string]$DisplayLabel)
-    if (-not (Test-Path $backupPath)) { return }
-    $b = $null
-    try { $b = (Get-ItemProperty $backupPath -Name $BackupName -ErrorAction Stop).$BackupName } catch { return }
+    $b = Get-BackupValue -Name $BackupName
+    if ($null -eq $b) { return }
     if ($b -eq '__ABSENT__') {
         Remove-ItemProperty -Path $TargetPath -Name $TargetValueName -ErrorAction SilentlyContinue
-        Write-Host "[OK] Removed $DisplayLabel (restored default absent state)." -ForegroundColor Green
+        Write-Host "[OK] Removed $DisplayLabel (restored original absent default)." -ForegroundColor Green
     } else {
         [int]$num = 0
         if ([int]::TryParse($b, [ref]$num)) {
             if (-not (Test-Path $TargetPath)) { New-Item -Path $TargetPath -Force | Out-Null }
             New-ItemProperty -Path $TargetPath -Name $TargetValueName -Value $num -PropertyType DWord -Force | Out-Null
-            Write-Host "[OK] Restored $DisplayLabel = $num." -ForegroundColor Green
+            Write-Host "[OK] Restored $DisplayLabel = $num (exact original value preserved)." -ForegroundColor Green
         }
     }
 }
 
-$userRoot = Get-UserHiveRoot -Sid $UserSid
-$gameConfigStore = Join-Path $userRoot 'System\GameConfigStore'
-$gameDvrKey = Join-Path $userRoot 'Software\Microsoft\Windows\CurrentVersion\GameDVR'
-$InstallDir = Find-ControlInstallDirFallback -Preferred $InstallDir -UserRoot $userRoot
+function Show-TweaksStatus {
+    param([string]$GameConfigStore, [string]$GameDvrKey)
+    Write-Host "==================================================================" -ForegroundColor Cyan
+    Write-Host "  Control Fix Pack - Windows Tweaks Live Status vs Original Backup" -ForegroundColor White
+    Write-Host "==================================================================" -ForegroundColor Cyan
 
-if ($Restore) {
-    Write-Host "Restoring Windows Exploit Protection, MPO, TDR, GameDVR & Defender defaults..." -ForegroundColor Cyan
+    foreach ($exe in @('Control_DX12.exe', 'Control_DX11.exe')) {
+        $cfgVal = 'Unknown'
+        try {
+            $m = Get-ProcessMitigation -Name $exe -ErrorAction Stop
+            $cfgVal = [string]$m.Cfg.Enable
+        } catch {}
+        Write-Host ("  CFG ({0,-16}) : {1}" -f $exe, $cfgVal)
+    }
+
+    $mpo = (Get-ItemProperty $dwmPath -Name 'OverlayTestMode' -ErrorAction SilentlyContinue).OverlayTestMode
+    $mpoBak = Get-BackupValue -Name 'OverlayTestMode'
+    Write-Host ("  MPO OverlayTestMode    : {0}  (Saved original: {1})" -f $(if ($null -eq $mpo) { '<absent/default>' } else { $mpo }), $(if ($null -eq $mpoBak) { '<none>' } else { $mpoBak }))
+
+    $tdr = (Get-ItemProperty $gfxPath -Name 'TdrDelay' -ErrorAction SilentlyContinue).TdrDelay
+    $tdrBak = Get-BackupValue -Name 'TdrDelay'
+    Write-Host ("  GPU TdrDelay           : {0}  (Saved original: {1})" -f $(if ($null -eq $tdr) { '<absent/2s>' } else { "${tdr}s" }), $(if ($null -eq $tdrBak) { '<none>' } else { $tdrBak }))
+
+    $ddi = (Get-ItemProperty $gfxPath -Name 'TdrDdiDelay' -ErrorAction SilentlyContinue).TdrDdiDelay
+    $ddiBak = Get-BackupValue -Name 'TdrDdiDelay'
+    Write-Host ("  GPU TdrDdiDelay        : {0}  (Saved original: {1})" -f $(if ($null -eq $ddi) { '<absent/5s>' } else { "${ddi}s" }), $(if ($null -eq $ddiBak) { '<none>' } else { $ddiBak }))
+
+    $dvr = (Get-ItemProperty $GameConfigStore -Name 'GameDVR_Enabled' -ErrorAction SilentlyContinue).GameDVR_Enabled
+    $dvrBak = Get-BackupValue -Name 'GameDVR_Enabled'
+    Write-Host ("  GameDVR_Enabled        : {0}  (Saved original: {1})" -f $(if ($null -eq $dvr) { '<absent>' } else { $dvr }), $(if ($null -eq $dvrBak) { '<none>' } else { $dvrBak }))
+
+    $cap = (Get-ItemProperty $GameDvrKey -Name 'AppCaptureEnabled' -ErrorAction SilentlyContinue).AppCaptureEnabled
+    $capBak = Get-BackupValue -Name 'AppCaptureEnabled'
+    Write-Host ("  AppCaptureEnabled      : {0}  (Saved original: {1})" -f $(if ($null -eq $cap) { '<absent>' } else { $cap }), $(if ($null -eq $capBak) { '<none>' } else { $capBak }))
+
+    $defBak = Get-BackupValue -Name 'DefenderExcludedPath'
+    Write-Host ("  Defender Exclusion Bak : {0}" -f $(if ($null -eq $defBak) { '<none>' } else { $defBak }))
+    $cfaBak = Get-BackupValue -Name 'DefenderAllowedApps'
+    Write-Host ("  CFA Allowed Apps Bak   : {0}" -f $(if ($null -eq $cfaBak) { '<none>' } else { $cfaBak }))
+
+    $audBak = Get-BackupValue -Name 'PausedAudioServices'
+    $nahBak = Get-BackupValue -Name 'NahimicServiceStart'
+    Write-Host ("  Paused Audio Backup    : {0}" -f $(if ($audBak) { $audBak } elseif ($nahBak) { "NahimicService ($nahBak)" } else { '<none>' }))
+
+    $svcs = @(Get-Service -ErrorAction SilentlyContinue | Where-Object { $_.Name -match $injectorPattern })
+    if ($svcs.Count -gt 0) {
+        Write-Host ""
+        Write-Host "  Detected OEM Audio Services:" -ForegroundColor Yellow
+        foreach ($s in $svcs) {
+            $col = if ($s.Status -eq 'Running') { 'Green' } else { 'Yellow' }
+            Write-Host ("    - {0,-22} Status={1,-8} StartType={2}" -f $s.Name, $s.Status, $s.StartType) -ForegroundColor $col
+        }
+    }
+    Write-Host ""
+}
+
+function Restore-AudioServices {
+    $restoredAny = $false
+    $entries = @()
+    $pausedJson = Get-BackupValue -Name 'PausedAudioServices'
+    if ($pausedJson) {
+        try {
+            $parsed = $pausedJson | ConvertFrom-Json
+            $entries = @($parsed)
+        } catch {}
+    }
+    $nahStart = Get-BackupValue -Name 'NahimicServiceStart'
+    if ($entries.Count -eq 0 -and $nahStart) {
+        $entries = @([PSCustomObject]@{ Name = 'NahimicService'; StartType = $nahStart })
+    }
+    # Fallback: if no backup key exists (or was lost), still restore stopped/Manual NahimicService if present
+    if ($entries.Count -eq 0) {
+        $nahSvc = Get-Service -Name 'NahimicService' -ErrorAction SilentlyContinue
+        if ($nahSvc -and ($nahSvc.StartType -eq 'Manual' -or $nahSvc.StartType -eq 'Disabled' -or $nahSvc.Status -ne 'Running')) {
+            $entries = @([PSCustomObject]@{ Name = 'NahimicService'; StartType = 'Automatic' })
+        }
+    }
+
+    foreach ($entry in $entries) {
+        $svcName = [string]$entry.Name
+        $origStart = [string]$entry.StartType
+        if (-not $svcName) { continue }
+        if (-not $origStart) { $origStart = 'Automatic' }
+        $svc = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+        if (-not $svc) {
+            Write-Host "[i] Service $svcName is not installed on this PC." -ForegroundColor Gray
+            continue
+        }
+        try {
+            Set-Service -Name $svcName -StartupType $origStart -ErrorAction Stop
+            if ($origStart -eq 'Automatic') {
+                Start-Service -Name $svcName -ErrorAction Stop
+            }
+            $check = Get-Service -Name $svcName -ErrorAction SilentlyContinue
+            $col = if ($check -and $check.Status -eq 'Running') { 'Green' } else { 'Yellow' }
+            Write-Host "[OK] Restored $svcName -> StartType=$($check.StartType), Status=$($check.Status)." -ForegroundColor $col
+            $restoredAny = $true
+        } catch {
+            Write-Host "[!] Could not fully restore ${svcName}: $($_.Exception.Message)" -ForegroundColor Yellow
+        }
+    }
+
+    if (Test-Path $backupPath) {
+        Remove-ItemProperty -Path $backupPath -Name 'PausedAudioServices' -ErrorAction SilentlyContinue
+        Remove-ItemProperty -Path $backupPath -Name 'NahimicServiceStart' -ErrorAction SilentlyContinue
+        Remove-BackupKeyIfEmpty
+    }
+    if (-not $restoredAny) {
+        Write-Host "[OK] No paused OEM audio injector services needed restoring." -ForegroundColor Green
+    } else {
+        Write-Host "[i] If the Nahimic app was already open, close and reopen Nahimic to refresh EQ/audio controls." -ForegroundColor Cyan
+    }
+}
+
+function Invoke-FullRestore {
+    param([string]$GameConfigStore, [string]$GameDvrKey)
+    Write-Host "Restoring ALL Windows tweaks (CFG, MPO, TDR, GameDVR, Defender/CFA & Audio Services)..." -ForegroundColor Cyan
     if ($hasProcMitigation) {
         foreach ($exe in @('Control_DX12.exe', 'Control_DX11.exe')) {
             try {
                 Set-ProcessMitigation -Name $exe -Reset -ErrorAction SilentlyContinue
-                Write-Host "[OK] Reset Exploit Protection for $exe" -ForegroundColor Green
+                Write-Host "[OK] Reset Exploit Protection (CFG) for $exe." -ForegroundColor Green
             } catch {
-                Write-Host "[!] Could not reset Exploit Protection for $exe`: $($_.Exception.Message)" -ForegroundColor Yellow
+                Write-Host "[!] Could not reset Exploit Protection for ${exe}: $($_.Exception.Message)" -ForegroundColor Yellow
             }
         }
     } else {
@@ -156,12 +284,11 @@ if ($Restore) {
 
     Restore-OriginalRegDword -BackupName 'TdrDelay' -TargetPath $gfxPath -TargetValueName 'TdrDelay' -DisplayLabel 'GraphicsDrivers\TdrDelay'
     Restore-OriginalRegDword -BackupName 'TdrDdiDelay' -TargetPath $gfxPath -TargetValueName 'TdrDdiDelay' -DisplayLabel 'GraphicsDrivers\TdrDdiDelay'
-    Restore-OriginalRegDword -BackupName 'GameDVR_Enabled' -TargetPath $gameConfigStore -TargetValueName 'GameDVR_Enabled' -DisplayLabel 'GameConfigStore\GameDVR_Enabled'
-    Restore-OriginalRegDword -BackupName 'AppCaptureEnabled' -TargetPath $gameDvrKey -TargetValueName 'AppCaptureEnabled' -DisplayLabel 'GameDVR\AppCaptureEnabled'
+    Restore-OriginalRegDword -BackupName 'GameDVR_Enabled' -TargetPath $GameConfigStore -TargetValueName 'GameDVR_Enabled' -DisplayLabel 'GameConfigStore\GameDVR_Enabled'
+    Restore-OriginalRegDword -BackupName 'AppCaptureEnabled' -TargetPath $GameDvrKey -TargetValueName 'AppCaptureEnabled' -DisplayLabel 'GameDVR\AppCaptureEnabled'
 
     if (Test-Path $backupPath) {
-        $defPath = $null
-        try { $defPath = (Get-ItemProperty $backupPath -Name 'DefenderExcludedPath' -ErrorAction Stop).DefenderExcludedPath } catch {}
+        $defPath = Get-BackupValue -Name 'DefenderExcludedPath'
         if ($defPath -and (Get-Command Remove-MpPreference -ErrorAction SilentlyContinue)) {
             try {
                 Remove-MpPreference -ExclusionPath $defPath -ErrorAction Stop
@@ -170,8 +297,7 @@ if ($Restore) {
                 Write-Host "[!] Could not remove Defender exclusion: $($_.Exception.Message)" -ForegroundColor Yellow
             }
         }
-        $cfaJson = $null
-        try { $cfaJson = (Get-ItemProperty $backupPath -Name 'DefenderAllowedApps' -ErrorAction Stop).DefenderAllowedApps } catch {}
+        $cfaJson = Get-BackupValue -Name 'DefenderAllowedApps'
         if ($cfaJson -and (Get-Command Remove-MpPreference -ErrorAction SilentlyContinue)) {
             try {
                 foreach ($appExe in ($cfaJson | ConvertFrom-Json)) {
@@ -180,48 +306,97 @@ if ($Restore) {
                 Write-Host "[OK] Restored Controlled Folder Access allowed-app defaults." -ForegroundColor Green
             } catch {}
         }
-        $pausedJson = $null
-        try { $pausedJson = (Get-ItemProperty $backupPath -Name 'PausedAudioServices' -ErrorAction Stop).PausedAudioServices } catch {}
-        if ($pausedJson) {
-            try {
-                foreach ($entry in ($pausedJson | ConvertFrom-Json)) {
-                    Set-Service -Name $entry.Name -StartupType $entry.StartType -ErrorAction SilentlyContinue
-                    if ($entry.StartType -eq 'Automatic') { Start-Service -Name $entry.Name -ErrorAction SilentlyContinue }
-                    Write-Host "[OK] Restored $($entry.Name) startup type to $($entry.StartType)." -ForegroundColor Green
-                }
-            } catch {}
-        }
-        $nahStart = $null
-        try { $nahStart = (Get-ItemProperty $backupPath -Name 'NahimicServiceStart' -ErrorAction Stop).NahimicServiceStart } catch {}
-        if ($nahStart -and (-not $pausedJson)) {
-            try {
-                Set-Service -Name 'NahimicService' -StartupType $nahStart -ErrorAction Stop
-                if ($nahStart -eq 'Automatic') { Start-Service -Name 'NahimicService' -ErrorAction SilentlyContinue }
-                Write-Host "[OK] Restored NahimicService startup type to $nahStart." -ForegroundColor Green
-            } catch {
-                Write-Host "[!] Could not restore NahimicService: $($_.Exception.Message)" -ForegroundColor Yellow
-            }
-        }
+    }
+
+    Restore-AudioServices
+
+    if (Test-Path $backupPath) {
         Remove-Item -Path $backupPath -Recurse -Force -ErrorAction SilentlyContinue
     }
+    Write-Host ""
+    Write-Host "[OK] Full Windows tweak restore completed. Reboot once for MPO / TDR changes to take full effect." -ForegroundColor Green
+}
+
+$userRoot = Get-UserHiveRoot -Sid $UserSid
+$gameConfigStore = Join-Path $userRoot 'System\GameConfigStore'
+$gameDvrKey = Join-Path $userRoot 'Software\Microsoft\Windows\CurrentVersion\GameDVR'
+$InstallDir = Find-ControlInstallDirFallback -Preferred $InstallDir -UserRoot $userRoot
+
+if ($Status) {
+    Show-TweaksStatus -GameConfigStore $gameConfigStore -GameDvrKey $gameDvrKey
     if (-not $NoPause) { Read-Host "Press Enter to close" }
     exit 0
 }
 
-Write-Host "==================================================================" -ForegroundColor Cyan
-Write-Host "  Control - Windows Long-Session Stability Tweaks (Admin)" -ForegroundColor White
-Write-Host "==================================================================" -ForegroundColor Cyan
+if ($RestoreAudio) {
+    Restore-AudioServices
+    if (-not $NoPause) { Read-Host "Press Enter to close" }
+    exit 0
+}
+
+if ($Restore) {
+    Invoke-FullRestore -GameConfigStore $gameConfigStore -GameDvrKey $gameDvrKey
+    if (-not $NoPause) { Read-Host "Press Enter to close" }
+    exit 0
+}
+
+if (-not $AutoApplyAll) {
+    Write-Host "==================================================================" -ForegroundColor Cyan
+    Write-Host "  Control - Reversible Windows Stability Tweaks (Admin)" -ForegroundColor White
+    Write-Host "==================================================================" -ForegroundColor Cyan
+    Write-Host "  Every tweak saves its exact previous value before changing it." -ForegroundColor Gray
+    Write-Host ""
+    Write-Host "  [1] Apply Windows Stability Tweaks (Interactive [Y/N] per item)" -ForegroundColor White
+    Write-Host "  [2] View Current Status vs Saved Original Backups (Read-Only)" -ForegroundColor White
+    Write-Host "  [3] Restore Audio Services ONLY (Fix Nahimic / ASUS Sonic Studio)" -ForegroundColor Green
+    Write-Host "  [4] Restore ALL Windows Tweaks to Original Defaults" -ForegroundColor Yellow
+    Write-Host "  [0] Exit" -ForegroundColor Gray
+    $menuPick = Read-Host "`nSelect an option [1-4, 0]"
+    switch ($menuPick) {
+        '2' {
+            Show-TweaksStatus -GameConfigStore $gameConfigStore -GameDvrKey $gameDvrKey
+            if (-not $NoPause) { Read-Host "Press Enter to close" }
+            exit 0
+        }
+        '3' {
+            Restore-AudioServices
+            if (-not $NoPause) { Read-Host "Press Enter to close" }
+            exit 0
+        }
+        '4' {
+            Invoke-FullRestore -GameConfigStore $gameConfigStore -GameDvrKey $gameDvrKey
+            if (-not $NoPause) { Read-Host "Press Enter to close" }
+            exit 0
+        }
+        '0' { exit 0 }
+        '1' { }
+        default { exit 0 }
+    }
+}
+
+Write-Host ""
+Write-Host "Applying selected Windows tweaks (reversible anytime via Option [3]/[4] or Script #2)..." -ForegroundColor Cyan
 
 # 1. Disable CFG strictly for Control executables
-if ($hasProcMitigation) {
+$applyCfg = $AutoApplyAll
+if (-not $AutoApplyAll) {
+    Write-Host ""
+    Write-Host "[Step 1] Control Flow Guard (CFG) OFF for Control EXEs ONLY:" -ForegroundColor Yellow
+    Write-Host "  Fixes DX12 micro-stutters without weakening Windows system-wide CFG."
+    $ansCfg = Read-Host "  Apply per-EXE CFG Off? [Y/N] (Enter = Y)"
+    $applyCfg = ([string]::IsNullOrWhiteSpace($ansCfg) -or $ansCfg -match '^[Yy]')
+}
+if ($applyCfg -and $hasProcMitigation) {
     foreach ($exe in @('Control_DX12.exe', 'Control_DX11.exe')) {
         try {
             Set-ProcessMitigation -Name $exe -Disable CFG
-            Write-Host "[OK] Disabled Control Flow Guard (CFG) for $exe (fixes DX12 stutter)." -ForegroundColor Green
+            Write-Host "[OK] Disabled Control Flow Guard (CFG) for $exe." -ForegroundColor Green
         } catch {
-            Write-Host "[!] Could not update CFG for $exe`: $($_.Exception.Message)" -ForegroundColor Yellow
+            Write-Host "[!] Could not update CFG for ${exe}: $($_.Exception.Message)" -ForegroundColor Yellow
         }
     }
+} elseif (-not $applyCfg) {
+    Write-Host "[Skipped] CFG left unchanged." -ForegroundColor Gray
 } else {
     Write-Host "[!] Set-ProcessMitigation unavailable; disable CFG manually in Windows Security -> Exploit Protection." -ForegroundColor Yellow
 }
@@ -232,14 +407,14 @@ if (-not $AutoApplyAll) {
     Write-Host ""
     Write-Host "[Step 2] Windows Multiplane Overlay (MPO) fix (OverlayTestMode = 5):" -ForegroundColor Yellow
     Write-Host "  Prevents sudden black screens (LiveKernelEvent 1b8) with GPU Overlays or hybrid laptops."
-    $ans = Read-Host "  Apply Windows MPO fix (reboot recommended)? [Y/N]"
+    $ans = Read-Host "  Apply Windows MPO fix (reboot recommended)? [Y/N] (Enter = N)"
     $applyMpo = ($ans -match '^[Yy]')
 }
 if ($applyMpo) {
     if (-not (Test-Path $dwmPath)) { New-Item -Path $dwmPath -Force | Out-Null }
     Save-OriginalRegValue -BackupName 'OverlayTestMode' -SourcePath $dwmPath -SourceValueName 'OverlayTestMode'
     New-ItemProperty -Path $dwmPath -Name OverlayTestMode -Value 5 -PropertyType DWord -Force | Out-Null
-    Write-Host "[OK] Set HKLM:\SOFTWARE\Microsoft\Windows\Dwm\OverlayTestMode = 5 (previous value saved for Restore)." -ForegroundColor Green
+    Write-Host "[OK] Set HKLM:\SOFTWARE\Microsoft\Windows\Dwm\OverlayTestMode = 5 (original saved for Restore)." -ForegroundColor Green
 } else {
     Write-Host "[Skipped] Windows MPO left at default." -ForegroundColor Gray
 }
@@ -251,7 +426,7 @@ if (-not $AutoApplyAll) {
     Write-Host "[Step 3] Long-Session GPU Timeout Guard (TdrDelay = 10s, TdrDdiDelay = 10s):" -ForegroundColor Yellow
     Write-Host "  Prevents Windows' 2s GPU timeout (0x887A0006 DXGI_ERROR_DEVICE_HUNG / black screen) during"
     Write-Host "  heavy boss scenes (Anchor, Mold-1, Former, Ashtray Maze) or NVIDIA Alt+Z recording."
-    $ansTdr = Read-Host "  Apply 10s TDR timeout guard? [Y/N]"
+    $ansTdr = Read-Host "  Apply 10s TDR timeout guard? [Y/N] (Enter = N)"
     $applyTdr = ($ansTdr -match '^[Yy]')
 }
 if ($applyTdr) {
@@ -278,7 +453,7 @@ if (-not $AutoApplyAll) {
     Write-Host "[Step 4] Disable Xbox Game Bar / GameDVR Background Overlay Hooks:" -ForegroundColor Yellow
     Write-Host "  Stops silent GameDVR swapchain hooks from colliding with NVIDIA/Steam/Discord overlays"
     Write-Host "  and triggering CoherentGTCore.dll (0xc0000005) crashes in multi-hour sessions."
-    $ansDvr = Read-Host "  Disable Xbox Game Bar / GameDVR capture hooks? [Y/N]"
+    $ansDvr = Read-Host "  Disable Xbox Game Bar / GameDVR capture hooks? [Y/N] (Enter = N)"
     $applyDvr = ($ansDvr -match '^[Yy]')
 }
 if ($applyDvr) {
@@ -310,7 +485,7 @@ if ($InstallDir -and (Get-Command Add-MpPreference -ErrorAction SilentlyContinue
         Write-Host "[Step 5] Windows Defender Streaming & Controlled Folder Access Guard:" -ForegroundColor Yellow
         Write-Host "  Excludes ONLY '$InstallDir' so real-time scans do not stall 40+ GB .rmdp sectors,"
         Write-Host "  and allows Control EXEs through Controlled Folder Access (prevents blocked saves)."
-        $ansDef = Read-Host "  Apply Windows Defender folder & save protection guard? [Y/N]"
+        $ansDef = Read-Host "  Apply Windows Defender folder & save protection guard? [Y/N] (Enter = N)"
         $applyDef = ($ansDef -match '^[Yy]')
     }
     if ($applyDef) {
@@ -358,7 +533,7 @@ if ($InstallDir -and (Get-Command Add-MpPreference -ErrorAction SilentlyContinue
     }
 }
 
-# 6. Optional Brand-Agnostic Audio Injector Service Check (OEM Nahimic, ASUS Sonic Studio, A-Volute)
+# 6. Optional Brand-Agnostic Audio Injector Service Check (Default N — preserves Nahimic EQ/surround!)
 $injectorRules = @(
     @{ Pattern='^(NahimicService|Nahimic.*)$'; Vendor='Nahimic / A-Volute Audio Injector (MSI/ASRock/OEM)' },
     @{ Pattern='^(SS3Svc|SSUService|AsusAudioService).*$'; Vendor='ASUS Sonic Studio / Audio Injector' }
@@ -379,9 +554,10 @@ if ($runningAudioSvcs.Count -gt 0 -and (-not $AutoApplyAll)) {
     Write-Host ""
     Write-Host "[Step 6] Third-Party Audio Injector Service(s) Detected:" -ForegroundColor Yellow
     foreach ($rs in $runningAudioSvcs) { Write-Host "  - $($rs.Name) ($($rs.Vendor))" -ForegroundColor White }
-    Write-Host "  OEM audio injectors hook DX12 processes and can trigger delayed crashes in long sessions."
-    Write-Host "  Standard Windows/Realtek speakers continue working normally when paused."
-    $ansAud = Read-Host "  Temporarily stop & set these service(s) to Manual (reversible on Restore)? [Y/N]"
+    Write-Host "  WARNING: Pausing NahimicService / Sonic Studio disables its EQ, surround & mic FX" -ForegroundColor Yellow
+    Write-Host "           system-wide in ALL apps until you run Restore (Option [3]/[4] or Script #2)!" -ForegroundColor Yellow
+    Write-Host "  Leave it running [N] unless you actually hit DX12 audio-injector crashes." -ForegroundColor Gray
+    $ansAud = Read-Host "  Pause these service(s) temporarily (reversible)? [Y/N] (Enter = N)"
     if ($ansAud -match '^[Yy]') {
         try {
             if (-not (Test-Path $backupPath)) { New-Item -Path $backupPath -Force | Out-Null }
@@ -394,17 +570,19 @@ if ($runningAudioSvcs.Count -gt 0 -and (-not $AutoApplyAll)) {
                 }
                 Stop-Service -Name $rs.Name -Force -ErrorAction SilentlyContinue
                 Set-Service -Name $rs.Name -StartupType Manual -ErrorAction SilentlyContinue
-                Write-Host "[OK] Paused $($rs.Name) & set to Manual (restores cleanly on Restore)." -ForegroundColor Green
+                Write-Host "[OK] Paused $($rs.Name) & set to Manual (re-enable anytime via Script #3 Option [3])." -ForegroundColor Green
             }
             New-ItemProperty -Path $backupPath -Name PausedAudioServices -Value ($savedList | ConvertTo-Json -Compress) -PropertyType String -Force | Out-Null
         } catch {
             Write-Host "[!] Could not modify audio injector service(s): $($_.Exception.Message)" -ForegroundColor Yellow
         }
     } else {
-        Write-Host "[Skipped] Audio injector service(s) left running." -ForegroundColor Gray
+        Write-Host "[Skipped] Audio injector service(s) left running (Nahimic/EQ stays active)." -ForegroundColor Green
     }
 }
 
 Write-Host ""
-Write-Host "Done! Reboot once for MPO / TDR changes, and revert anytime via '2-Restore Original Settings.bat'." -ForegroundColor Cyan
+Write-Host "Done! Reboot once for MPO / TDR changes. Inspect or undo anytime via:" -ForegroundColor Cyan
+Write-Host "  - '3-Apply Windows Stability Tweaks (Admin).bat' -> [2] Status, [3] Restore Audio, [4] Restore ALL" -ForegroundColor White
+Write-Host "  - '2-Restore Original Settings.bat' (reverts game files + ALL Windows tweaks)" -ForegroundColor White
 if (-not $NoPause) { Read-Host "Press Enter to close" }

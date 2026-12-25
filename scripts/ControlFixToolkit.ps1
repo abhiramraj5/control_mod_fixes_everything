@@ -11,12 +11,10 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Menu', 'Auto', 'Restore', 'Preset', 'Launchers', 'Walkman')]
+    [ValidateSet('Menu', 'Auto', 'Restore', 'Preset', 'Launchers')]
     [string]$Mode = 'Menu',
     [ValidateSet('Auto', 'SmoothPerf_DX12', 'SmoothPerf_DX11', 'MinSpec4GB_DX11', 'Balanced6GB_DX12', 'VanillaSafe6GB_DX11', 'High8GB_DX12', 'HighRT8GB_DX12', 'NativeDLAA_DX12')]
     [string]$Preset = 'Auto',
-    [ValidateSet('Prompt', 'On', 'Off', 'Skip')]
-    [string]$WalkmanMode = 'Prompt',
     [string]$GamePath = '',
     [switch]$CreateDesktopShortcuts,
     [switch]$NoPause
@@ -1619,7 +1617,7 @@ function Write-DiagnosticReport {
         $warnings += "[!] Xbox Game Bar / GameDVR Capture is ON: background capture hooks can collide with NVIDIA/Steam overlays and cause CoherentGTCore.dll (0xc0000005) crashes. Disable via Script #3 or Windows Gaming settings."
     }
     if ($Hw.AudioInjectorServices -and $Hw.AudioInjectorServices.Count -gt 0) {
-        $warnings += "[!] Audio Injector Service(s) RUNNING ($($Hw.AudioInjectorServices -join ', ')): OEM Nahimic/Sonic Studio hooks can crash DX12/CoherentGTCore in long sessions. Script #3 can safely pause them while speakers continue working."
+        $warnings += "[!] Audio Injector Service(s) RUNNING ($($Hw.AudioInjectorServices -join ', ')): Leave running if you use Nahimic EQ/surround. Only pause via Script #3 (default N) if you hit DX12 audio-injector crashes — restore anytime via Script #3 Option [3]."
     }
     $badHooks = @($Hw.ActiveOverlays | Where-Object { $_ -ne 'NVIDIA Overlay (Alt+Z)' -and $_ -ne 'AMD Software Overlay' })
     if ($badHooks.Count -gt 0) {
@@ -1643,7 +1641,7 @@ function Write-DiagnosticReport {
     $warnings += "[i] Type B Black Screen Tip (3D world black while HUD/white outlines stay visible): Press ESC -> Options -> Display -> toggle 'Volumetric Lighting' to flush the fog buffer immediately without restarting. Keep GPU clocks at stock."
     $warnings += "[i] Steam Community Tip: Wait 1-2 min at the Main Menu after GPU driver updates for shader warm-up; press Alt+Enter (or toggle Fullscreen/Borderless) if transient DX12 audio/traversal stutter loops appear; cap at 90-96 FPS if 144Hz+ camera panning feels rough; test Steam Overlay OFF even without NVIDIA Alt+Z if random combat crashes occur."
     $warnings += "[i] FPS Decay / Pause Stutter / Startup Crash Tip: If FPS drops to single digits until pausing (or loading freezes), try 'Control Pause Stutter Fix' (Nexus #166) & clear DX shader cache. For BEX64 / ucrtbase.dll (0xc0000409) startup crashes, run Steam 'Verify integrity of game files' and regenerate renderer.ini. On Steam Deck / Linux / Bazzite, add '-dx11' for Communications Dept. crashes."
-    $warnings += "[i] Texture Pool Guard Tip: ControlTexturePoolGuard v1.3.0 sets MaxDroppedMipsPlayer=0, MaxDroppedMipsCharacters=0, MaxTexReqMs=2.0, and logs extra Northlight lighting/streaming tweakables (read-only). Set any key to -1 in ControlTexturePoolGuard.ini to restore stock; on 8 GB RAM or 6 GB RT-On GPUs, set MinPoolMB=1024 (or 1280) if paging hitches occur."
+    $warnings += "[i] Texture Pool Guard Tip: ControlTexturePoolGuard v1.3.1 sets MaxDroppedMipsPlayer=0, MaxDroppedMipsCharacters=0, MaxTexReqMs=2.0, and logs extra Northlight lighting/streaming tweakables (read-only). Set any key to -1 in ControlTexturePoolGuard.ini to restore stock; on 8 GB RAM or 6 GB RT-On GPUs, set MinPoolMB=1024 (or 1280) if paging hitches occur."
     if ($Hw.PowerPlanName -match 'Power saver') {
         $warnings += "[!] Windows Power Plan is set to '$($Hw.PowerPlanName)': Switch to 'Balanced' or 'High performance' on AC power to stop micro-stutters and TDR timeouts."
     }
@@ -1772,18 +1770,15 @@ function Invoke-Restore {
     $origGame = if ($InstallDir) { Join-Path $InstallDir '_control_fixes_backups\renderer.ini.original_backup.json' } else { '' }
     $src = if (Test-Path $origPkg) { $origPkg } elseif ($origGame -and (Test-Path $origGame)) { $origGame } else { $null }
 
-    if ($src -and $InstallDir) {
+    if ($src -and $InstallDir -and (Test-Path -LiteralPath $InstallDir)) {
         Copy-Item $src (Join-Path $InstallDir 'renderer.ini') -Force
         Write-Host "[OK] Restored original renderer.ini to $InstallDir" -ForegroundColor Green
     } else {
-        Write-Host "[!] No original renderer.ini backup found." -ForegroundColor Yellow
+        Write-Host "[i] No active game folder or original renderer.ini backup found (skipping renderer.ini)." -ForegroundColor Gray
     }
 
-    if (Remove-TexturePoolGuard -InstallDir $InstallDir) {
+    if ($InstallDir -and (Test-Path -LiteralPath $InstallDir) -and (Remove-TexturePoolGuard -InstallDir $InstallDir)) {
         Write-Host "[OK] Removed ControlTexturePoolGuard (iphlpapi.dll + INI/log)." -ForegroundColor Green
-    }
-    if ($InstallDir -and (Test-Path -LiteralPath (Join-Path $InstallDir 'plugins\ControlWalkman.asi'))) {
-        Write-Host "[i] Optional FBC Walkman (plugins\ControlWalkman.asi) & your Music\ folder were left untouched." -ForegroundColor Gray
     }
 
     Restore-WindowsGpuPreference
@@ -1799,107 +1794,8 @@ function Invoke-Restore {
         Write-Host "[i] Clear Steam Launch Options in Steam -> Control Properties -> General if you want defaults." -ForegroundColor Yellow
     }
     Write-Host ""
-    Write-Host "If you also applied Windows CFG / MPO tweaks via script #3, run script #3 and choose Restore." -ForegroundColor Cyan
-}
-
-function Configure-OptionalWalkman {
-    param(
-        [string]$InstallDir,
-        [ValidateSet('Prompt', 'On', 'Off', 'Skip')]
-        [string]$RequestedMode = 'Prompt'
-    )
-    $result = [PSCustomObject]@{ Configured = $false; Enabled = $false; AsiPresent = $false; StatusText = 'Unchanged' }
-    if (-not $InstallDir -or $RequestedMode -eq 'Skip') { return $result }
-
-    $walkmanUrl = 'https://github.com/abhiramraj5/control-fbc-walkman-astral-tape-deck/releases/latest'
-    $iniPath = Join-Path $InstallDir 'ControlTexturePoolGuard.ini'
-    $asiPath = Join-Path $InstallDir 'plugins\ControlWalkman.asi'
-    $musicDir = Join-Path $InstallDir 'plugins\ControlWalkman\Music\My_Playlist'
-    $asiPresent = Test-Path -LiteralPath $asiPath
-    $result.AsiPresent = $asiPresent
-
-    if (-not (Test-Path -LiteralPath $iniPath)) {
-        if ($RequestedMode -eq 'Prompt') {
-            Write-Host ""
-            Write-Host "Optional Companion Mod: FBC Walkman - Astral Tape Deck" -ForegroundColor Cyan
-            Write-Host "  (Requires ControlTexturePoolGuard iphlpapi.dll to be installed on DX12 first.)" -ForegroundColor Gray
-            Write-Host "  Download / Info: $walkmanUrl" -ForegroundColor Gray
-        }
-        $result.StatusText = 'PoolGuard INI not present (DX11 or skipped)'
-        return $result
-    }
-
-    $curText = Get-Content -LiteralPath $iniPath -Raw
-    $currentlyOn = ($curText -match '(?m)^\s*LoadWalkmanPlugin\s*=\s*1\b')
-    $wantEnable = $currentlyOn
-
-    if ($RequestedMode -eq 'On') {
-        $wantEnable = $true
-    } elseif ($RequestedMode -eq 'Off') {
-        $wantEnable = $false
-    } else {
-        Write-Host ""
-        Write-Host "Optional Custom Music Player: FBC Walkman - Astral Tape Deck (v0.7.1)" -ForegroundColor Cyan
-        Write-Host "  - Exclusive to SHUM 1 + SHUM 2 (all arcade modes EXCEPT Ashtray Maze) & Jukebox (Expeditions)" -ForegroundColor Gray
-        Write-Host "  - Walk within 5m -> live PUT_ON headphone anim -> single-playlist Ordered Queue (#1->#2->#3, NO shuffle)" -ForegroundColor Gray
-        Write-Host "  - Click-to-type Search bar (scales to 1000s of songs) | Edit queue in ESC Pause | [X] / end triggers TAKE_OFF" -ForegroundColor Gray
-        Write-Host "  - 3.0s SHUM intro wait + 1.5s fade-in, 1.2s fade-out, Quiet / Balanced* / Loud SFX-safe presets" -ForegroundColor Gray
-        Write-Host "  - 100% optional, outer free-roam silent (no 'H' key), zero copyrighted audio, Steam Achievements safe" -ForegroundColor Gray
-        Write-Host "  - Current status: LoadWalkmanPlugin=$(if ($currentlyOn) { '1 (ON)' } else { '0 (OFF)' }) | Plugin DLL: $(if ($asiPresent) { 'Installed' } else { 'Not installed yet' })" -ForegroundColor Gray
-        Write-Host ""
-        Write-Host "  [1] Keep OFF (Default - Vanilla Game Music Only)" -ForegroundColor White
-        Write-Host "  [2] Enable FBC Walkman: Astral Tape Deck (LoadWalkmanPlugin=1)" -ForegroundColor White
-        if (-not $asiPresent) {
-            Write-Host "  [O] Open Official Download Page on GitHub (separate MIT mod, no silent download)" -ForegroundColor White
-        }
-        $wAns = Read-Host "  Choose option (Enter = $(if ($currentlyOn) { '2' } else { '1' }))"
-        if ([string]::IsNullOrWhiteSpace($wAns)) {
-            $wantEnable = $currentlyOn
-        } elseif ($wAns -match '^[Oo]') {
-            try { Start-Process $walkmanUrl } catch {}
-            Write-Host "  [OK] Opened $walkmanUrl" -ForegroundColor Green
-            Write-Host "  Extract plugins\ControlWalkman.asi into your Control folder, then re-run Option [5] to enable." -ForegroundColor Gray
-            $result.StatusText = 'Opened official GitHub release page'
-            return $result
-        } else {
-            $wantEnable = ($wAns -eq '2')
-        }
-    }
-
-    if ($wantEnable -and (-not $asiPresent) -and $RequestedMode -eq 'Prompt') {
-        Write-Host ""
-        Write-Host "  [!] ControlWalkman.asi is not in plugins\ yet (this Fix Pack keeps audio plugins separate)." -ForegroundColor Yellow
-        Write-Host "      1. Download FBC_Walkman_Astral_Tape_Deck_v0.7.1.zip from:" -ForegroundColor Gray
-        Write-Host "         $walkmanUrl" -ForegroundColor White
-        Write-Host "      2. Extract its plugins\ folder into: $InstallDir" -ForegroundColor Gray
-        Write-Host "      3. Drop your own .mp3/.flac/.wav/.ogg/.m4a songs into: $musicDir" -ForegroundColor Gray
-        $openAns = Read-Host "      Open the official GitHub Releases page now? [Y/N]"
-        if ($openAns -match '^[Yy]') {
-            try { Start-Process $walkmanUrl } catch {}
-        }
-        New-Item -ItemType Directory -Force -Path $musicDir | Out-Null
-        $wantEnable = $false
-        $result.StatusText = 'OFF safely until ControlWalkman.asi is extracted (Music folder ready)'
-    } else {
-        $result.StatusText = if ($wantEnable) { 'ON (LoadWalkmanPlugin=1)' } else { 'OFF (Vanilla game music)' }
-    }
-
-    $targetVal = if ($wantEnable) { '1' } else { '0' }
-    if ($curText -match '(?m)^\s*LoadWalkmanPlugin\s*=\s*\d+') {
-        $newText = [regex]::Replace($curText, '(?m)^\s*LoadWalkmanPlugin\s*=\s*\d+', "LoadWalkmanPlugin=$targetVal")
-    } else {
-        $newText = $curText.TrimEnd() + "`r`nLoadWalkmanPlugin=$targetVal`r`n"
-    }
-    [System.IO.File]::WriteAllText($iniPath, $newText, (New-Object System.Text.UTF8Encoding($false)))
-    if ($wantEnable) {
-        New-Item -ItemType Directory -Force -Path $musicDir | Out-Null
-        Write-Host "  [OK] Enabled FBC Walkman (LoadWalkmanPlugin=1). Songs folder: $musicDir" -ForegroundColor Green
-    } else {
-        Write-Host "  [OK] FBC Walkman set to OFF (LoadWalkmanPlugin=0 — vanilla game music only)." -ForegroundColor Gray
-    }
-    $result.Configured = $true
-    $result.Enabled = $wantEnable
-    return $result
+    Write-Host "To revert ALL Windows tweaks (CFG, MPO, TDR, GameDVR, Defender & Nahimic/audio services):" -ForegroundColor Cyan
+    Write-Host "  Run '3-Apply Windows Stability Tweaks (Admin).bat' -> [3] Restore Audio or [4] Restore ALL." -ForegroundColor White
 }
 
 function Invoke-CleanForPublicShare {
@@ -1925,12 +1821,11 @@ if ($Mode -eq 'Menu') {
     Write-Host "Runs under YOUR permissions only (asks before editing any folder; Admin UAC only if requested)." -ForegroundColor Gray
     Write-Host ""
     Write-Host "  [1] Configure / Fix Control Game Settings (Asks Game Folder First)" -ForegroundColor White
-    Write-Host "  [2] Apply Windows Stability Tweaks Only (CFG Off + Optional MPO Fix - Admin UAC)"
-    Write-Host "  [3] Restore Original Settings (Uninstall)"
+    Write-Host "  [2] Reversible Windows Stability Tweaks (Apply / Status / Restore Nahimic & All - Admin UAC)"
+    Write-Host "  [3] Restore Original Settings (Uninstall Game & Steam Overrides)"
     Write-Host "  [4] Clean Personal Backups/Reports Before Sharing Publicly"
-    Write-Host "  [5] Configure Optional Custom Music Player (FBC Walkman: Astral Tape Deck)"
     Write-Host "  [0] Exit"
-    $topChoice = Read-Host "`nSelect an option [1-5, 0]"
+    $topChoice = Read-Host "`nSelect an option [1-4, 0]"
     switch ($topChoice) {
         '2' {
             $adminScript = Join-Path $ScriptRoot 'Apply-WindowsTweaks.ps1'
@@ -1943,7 +1838,7 @@ if ($Mode -eq 'Menu') {
             exit 0
         }
         '3' {
-            $installDir = Select-ControlInstallPathInteractive -AutoDetectedPath $autoDir
+            $installDir = if ($autoDir) { $autoDir } else { '' }
             Invoke-Restore -InstallDir $installDir
             if (-not $NoPause) { Read-Host "Press Enter to exit" }
             exit 0
@@ -1953,34 +1848,22 @@ if ($Mode -eq 'Menu') {
             if (-not $NoPause) { Read-Host "Press Enter to exit" }
             exit 0
         }
-        '5' {
-            $installDir = Select-ControlInstallPathInteractive -AutoDetectedPath $autoDir
-            [void](Configure-OptionalWalkman -InstallDir $installDir -RequestedMode 'Prompt')
-            if (-not $NoPause) { Read-Host "Press Enter to exit" }
-            exit 0
-        }
         '0' { exit 0 }
     }
     $installDir = Select-ControlInstallPathInteractive -AutoDetectedPath $autoDir
 } else {
     $installDir = $autoDir
-    if (-not $installDir) {
+    if (-not $installDir -and $Mode -ne 'Restore') {
         Write-Host "Could not auto-detect Control installation folder." -ForegroundColor Yellow
         $installDir = Select-ControlInstallPathInteractive -AutoDetectedPath $null
     }
 }
 
-$build = Get-ControlBuildInfo -InstallDir $installDir
+$build = if ($installDir -and (Test-Path -LiteralPath $installDir)) { Get-ControlBuildInfo -InstallDir $installDir } else { $null }
 $steamOpt = Get-SteamLaunchOptionStatus
 
 if ($Mode -eq 'Restore') {
     Invoke-Restore -InstallDir $installDir
-    if (-not $NoPause) { Read-Host "Press Enter to exit" }
-    exit 0
-}
-
-if ($Mode -eq 'Walkman') {
-    [void](Configure-OptionalWalkman -InstallDir $installDir -RequestedMode $WalkmanMode)
     if (-not $NoPause) { Read-Host "Press Enter to exit" }
     exit 0
 }
@@ -2096,11 +1979,6 @@ if ($meta.RecommendedApi -eq '-dx12' -and (Test-Path -LiteralPath $poolGuardSrc)
     }
 }
 
-$walkmanResult = $null
-if ($poolGuardInstalled -and ($Mode -eq 'Menu' -or $WalkmanMode -ne 'Prompt')) {
-    $walkmanResult = Configure-OptionalWalkman -InstallDir $installDir -RequestedMode $WalkmanMode
-}
-
 $removedShortcuts = @()
 if ($build.StoreType -ne 'Steam' -or $CreateDesktopShortcuts) {
     New-OptimizedLaunchers -InstallDir $installDir -Hw $hw -DesktopShortcuts:$CreateDesktopShortcuts
@@ -2155,10 +2033,7 @@ if ($gpuBound -and $gpuBound.Count -gt 0) {
     Write-Host "High-Perf GPU  : Bound $($gpuBound -join ', ') strictly to discrete GPU (GpuPreference=2)" -ForegroundColor Gray
 }
 if ($poolGuardInstalled) {
-    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.3.0 (iphlpapi.dll + .ini; Northlight clarity tweaks + telemetry + opt-in Walkman loader)" -ForegroundColor Green
-}
-if ($walkmanResult -and $walkmanResult.StatusText -ne 'Unchanged') {
-    Write-Host "Music Player   : FBC Walkman - $($walkmanResult.StatusText)" -ForegroundColor Cyan
+    Write-Host "Texture Guard  : Installed ControlTexturePoolGuard v1.3.1 (iphlpapi.dll + .ini; Northlight clarity tweaks + read-only telemetry)" -ForegroundColor Green
 }
 if ($hw.SyncAdvice) {
     $syncColor = if ($hw.SyncAdvice.IsExact60Sync) { 'Green' } else { 'Yellow' }
@@ -2202,10 +2077,10 @@ if ($hw.TdrDelaySec -lt 8 -or $hw.GameDvrEnabled -or ($hw.AudioInjectorServices 
     Write-Host "LONG-SESSION STABILITY WARNINGS:" -ForegroundColor Yellow
     if ($hw.TdrDelaySec -lt 8) { Write-Host "  - GPU TDR timeout is $($hw.TdrDelaySec)s (recommend 10s via Script #3 to prevent 0x887A0006 resets)" -ForegroundColor Yellow }
     if ($hw.GameDvrEnabled) { Write-Host "  - Xbox Game Bar / GameDVR is ON (disable via Script #3 to avoid CoherentGTCore.dll crashes)" -ForegroundColor Yellow }
-    if ($hw.AudioInjectorServices -and $hw.AudioInjectorServices.Count -gt 0) { Write-Host "  - Audio injector service(s) RUNNING: $($hw.AudioInjectorServices -join ', ') (optional reversible pause in Script #3)" -ForegroundColor Yellow }
+    if ($hw.AudioInjectorServices -and $hw.AudioInjectorServices.Count -gt 0) { Write-Host "  - Audio injector service(s) RUNNING: $($hw.AudioInjectorServices -join ', ') (leave ON if you use Nahimic EQ; optional pause in Script #3 default N)" -ForegroundColor Yellow }
 }
 if ($Mode -eq 'Menu') {
-    $runWin = Read-Host "`nAlso apply Windows Stability Tweaks (CFG Off, MPO, 10s TDR, GameDVR Off, Defender)? (Admin UAC) [Y/N]"
+    $runWin = Read-Host "`nOpen Reversible Windows Stability Tweaks menu (CFG, MPO, TDR, GameDVR, Defender, Nahimic)? (Admin UAC) [Y/N]"
     if ($runWin -match '^[Yy]') {
         $adminScript = Join-Path $ScriptRoot 'Apply-WindowsTweaks.ps1'
         $curSid = ''
